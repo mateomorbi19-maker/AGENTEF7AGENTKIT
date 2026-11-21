@@ -1178,3 +1178,21 @@ def test_si_pide_ver_todos_los_productos_sigue_saliendo_el_video_de_las_dos_fund
     r = a.responder("Hola! mandame fotos y videos de todo lo que hacen así veo")
 
     assert piezas(r) == ["MP01", "AL01", "N8N01", "CV01"]
+
+
+# -- 21/11, conversación real de Mateo: «Pásame el precio de las dos fundas» cotizó solo las a medida --
+
+def test_pedir_las_dos_fundas_es_pedir_las_dos():
+    from agente.f7.prompt import interesa_comparar
+
+    assert interesa_comparar(["Precio para partner", "Pásame el precio de las dos fundas", "Envio"]) is True
+    assert interesa_comparar(["quiero ver ambas"]) is True
+    assert interesa_comparar(["Fundas para etios"]) is False
+
+
+def test_si_el_agente_ya_nombro_el_tipo_tapizado_no_se_le_saca_al_pedido():
+    a, _ = agente([AIMessage("Tenemos fundas a medida y tipo tapizado"), AIMessage("Dale")])
+    a.responder("precio para clio")
+    r = a.responder("esa tambien")
+
+    assert r.detalle["comparacion_permitida"] is True

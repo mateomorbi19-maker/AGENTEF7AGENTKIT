@@ -351,7 +351,9 @@ class AgenteF7:
         # Cambio de guion del 21/11 (Mateo): «fundas» sin más son fundas a medida. El comparativo y
         # «cuál de las dos opciones» van solo si el cliente nombró tapizado o preguntó por otras opciones.
         del_cliente = [t for rol, t in self.memoria if rol == "human"] + [texto]
-        comparacion_permitida = interesa_comparar(del_cliente)
+        # También si el agente ya nombró el tipo tapizado: el cliente puede referirse a eso («esa también»).
+        comparacion_permitida = interesa_comparar(del_cliente) or any(
+            rol == "ai" and "tapizado" in t.lower() for rol, t in self.memoria)
         estado["fundas_son_a_medida"] = not comparacion_permitida and nombra_fundas(del_cliente)
         detalle["comparacion_permitida"] = comparacion_permitida
         armado = ensamblar_prompt(

@@ -150,6 +150,8 @@ _RX_INTERESA_COMPARAR = re.compile(
     r"|\b(?:otra|otras|otro|otros)\s+(?:opcion\w*|tipos?|alternativas?|clases?|calidad\w*)\b"
     r"|\bque\s+(?:tipos?|opciones|clases|variantes|alternativas)\b"
     r"|\bmas\s+complet\w+|\bmejor\s+calidad\b|\balternativas?\b"
+    # «Pásame el precio de las dos fundas» (conversación real del 21/11): pidió las dos.
+    r"|\b(?:las|los)\s+dos\b|\bamb[ao]s\b|\bdos\s+(?:fundas|tipos|opciones|modelos|clases)\b"
     # Quien pide ver todo lo que hacen también ve el tipo tapizado.
     r"|\btodo\s+lo\s+que\b|\btod[oa]s\s+(?:los|las|sus)\b|\bproductos\b|\bcatalogos?\b|\bque\s+(?:hacen|venden|ofrecen)\b",
     _A,
