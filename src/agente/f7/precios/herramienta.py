@@ -281,12 +281,34 @@ def _recordar(resultado: dict, memoria: dict | None) -> dict:
     return resultado
 
 
+def _sin_tipo_tapizado_no_pedido(pedido, contexto: ContextoTurno):
+    """Cambio de guion del 21/11 (Mateo): si el cliente pidió fundas sin nombrar tapizado, se cotizan
+    las fundas a medida y no la comparación con tipo tapizado."""
+    if getattr(contexto, "comparacion_permitida", True) or not isinstance(pedido, dict):
+        return pedido
+    consultas = pedido.get("consultas")
+    if not isinstance(consultas, list):
+        return pedido
+    productos = [c.get("producto") for c in consultas if isinstance(c, dict)]
+    if "fundas" not in productos or "tipo tapizado" not in productos:
+        return pedido
+    nuevo = {**pedido, "consultas": [c for c in consultas
+                                     if not (isinstance(c, dict) and c.get("producto") == "tipo tapizado")]}
+    if nuevo.get("tipo_solicitud") == "comparacion":
+        nuevo["tipo_solicitud"] = "consulta"
+    return nuevo
+
+
 def ejecutar(pedido, contexto: ContextoTurno, *,
              leer_hojas: Callable[[list[str]], list[dict]] | None = None) -> dict:
     """Corre buscar_precio con el pedido del modelo. Devuelve el objeto que ve el modelo.
 
     `leer_hojas` reemplaza la lectura de la planilla (para las pruebas sin red).
     """
+    try:
+        pedido = _sin_tipo_tapizado_no_pedido(pedido, contexto)
+    except Exception:  # la regla no puede romper la herramienta
+        pass
     try:
         memoria = _memoria(contexto)
     except Exception:

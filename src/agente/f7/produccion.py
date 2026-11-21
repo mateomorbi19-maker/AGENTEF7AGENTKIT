@@ -54,6 +54,14 @@ class ErrorDeArranque(Exception):
     """Falta algo sin lo cual no se puede atender. Se avisa al arrancar, no con un cliente esperando."""
 
 
+def texto_sin_secretos(texto: str, secretos) -> str:
+    """Un mensaje de error sin las claves adentro (psycopg repite la dirección de la base si está mal escrita)."""
+    for secreto in secretos:
+        if secreto:
+            texto = texto.replace(secreto, "<tapado>")
+    return texto
+
+
 def piezas_con_problemas(carpeta: Path | str | None) -> list[str]:
     """Las fotos y videos del catálogo que no están en la carpeta o no son los del catálogo."""
     if not carpeta:
@@ -122,7 +130,8 @@ class AtencionF7:
         except Exception as e:
             raise ErrorDeArranque(
                 "No se pudo usar la base donde se guardan las conversaciones "
-                f"({type(e).__name__}: {e}). En el servidor, revisá POSTGRES_DSN."
+                f"({type(e).__name__}: {texto_sin_secretos(str(e), [getattr(self.config, 'postgres_dsn', '')])}). "
+                "En el servidor, revisá POSTGRES_DSN."
             ) from e
         try:
             leer_bloques(self.ruta_prompt)
@@ -196,11 +205,14 @@ class AtencionF7:
         agente.sesion, agente.memoria = sesion, memoria
         return agente
 
-    def atender(self, conversacion: str, texto: str, corte: int | None = None) -> ResultadoTurno:
+    def atender(self, conversacion: str, texto: str, corte: int | None = None,
+                borrar: bool | None = None) -> ResultadoTurno:
         """Un lote del cliente, de punta a punta. Bloquea: el servidor lo corre en un hilo aparte.
 
         `corte` es lo que devolvió `corte_actual` cuando el lote salió de la ráfaga
-        (si no se pasa, se toma ahora).
+        (si no se pasa, se toma ahora). `borrar` dice si el lote es el comando
+        «borrar» escrito por el cliente: el servidor lo sabe y lo pasa, para que
+        un audio que dice «borrar» no borre nada (sin pasar, se mira el texto).
 
         Lanza ErrorDeTurnoF7 si el turno no se pudo completar (no salió nada) y
         ErrorDeEntrega si Chatwoot no aceptó algo de lo que había que mandar.
@@ -226,7 +238,7 @@ class AtencionF7:
         tenia_humano = any(_es_humano(e) for e in sesion.etiquetas)
 
         agente = self._agente(sesion, memoria)
-        resultado = agente.responder(texto)
+        resultado = agente.responder(texto, comando_borrar=borrar)
         if resultado.error:
             # No se guarda ni se manda nada, pero queda anotado: es lo que se mira después.
             self._anotar(conversacion, resultado, {"enviados": [], "sin_envio": "error"})
@@ -239,6 +251,14 @@ class AtencionF7:
         if accion != "borrar" and self._corte(conversacion) != corte:
             registro.info("[%s] llegó «borrar» mientras pensaba: el turno se descarta", conversacion)
             resultado.detalle["nota"] = "Llegó «borrar» mientras el agente pensaba: el turno se descartó."
+            return resultado
+
+        # ¿La tomó una persona mientras el modelo pensaba? El pase de este turno todavía no
+        # está en Chatwoot: si la etiqueta ya figura ahí, la puso otro. No se manda nada y
+        # tampoco se guarda: la memoria no puede decir que salió lo que no salió.
+        if accion != "borrar" and any(_es_humano(e) for e in self.canal.etiquetas(conversacion)):
+            registro.info("[%s] le pusieron «humano» mientras pensaba: no mando ni guardo nada", conversacion)
+            self._anotar(conversacion, resultado, {"enviados": [], "sin_envio": "humano"})
             return resultado
 
         self.almacen.guardar(conversacion, empaquetar(sesion, agente.memoria))
@@ -259,13 +279,6 @@ class AtencionF7:
         if not globos and not derivo:
             return
         try:
-            # ¿La tomó una persona mientras el modelo pensaba? El pase de este turno todavía
-            # no está en Chatwoot: si la etiqueta ya figura ahí, la puso otro.
-            if not es_borrar and any(_es_humano(e) for e in self.canal.etiquetas(conversacion)):
-                entrega["sin_envio"] = "humano"
-                registro.info("[%s] le pusieron «humano» mientras pensaba: no mando nada", conversacion)
-                return
-
             pase_hecho = False
             mandados = 0
             # La foto o el video que acaba de salir y todavía no se sabe si llegó.
@@ -280,12 +293,13 @@ class AtencionF7:
                     self.canal.quitar_humano(conversacion)
                 elif globo.tipo == "derivacion":
                     pase_hecho = True
-                    if not self.canal.derivar(conversacion):
-                        # Quedó pausado pero no asignado a Candela: no se le afirma al cliente.
+                    if not self._pasar_a_candela(conversacion):
+                        # Quedó pausado pero no asignado a Candela: no se le afirma al cliente,
+                        # y tampoco queda callado. Quien llama se entera y avisa.
                         entrega["enviados"].append(
                             {"tipo": globo.tipo, "chatwoot_id": None, "nota": "pase sin confirmar: no se avisó"}
                         )
-                        continue
+                        raise ErrorDeEntrega("El pase a Candela no quedó asignado: la charla tiene «humano» pero hay que mirarla.")
                 if globo.tipo != "multimedia" and not globo.texto.strip():
                     continue
                 if en_camino is not None:
@@ -294,10 +308,18 @@ class AtencionF7:
                     if confirmar_entregas:
                         llego = self.canal.esperar_entrega(conversacion, en_camino[0], dormir=self._dormir)
                         en_camino[1]["entrega"] = llego
+                        if llego == "fallido":
+                            raise ErrorDeEntrega(
+                                f"WhatsApp rechazó la pieza {en_camino[1].get('asset_id')}: no se mandó lo que seguía."
+                            )
                         if llego == "sin_confirmar":
                             # Chatwoot no está informando entregas: no se pierde ese rato otra vez.
                             confirmar_entregas = False
                     en_camino = None
+                    if self._corte(conversacion) != corte:
+                        # «borrar» llegó mientras se esperaba la entrega.
+                        entrega["sin_envio"] = "borrar"
+                        return
                 if mandados:
                     self._dormir(self.pausa)
                 ident = self._mandar(conversacion, globo)
@@ -311,12 +333,17 @@ class AtencionF7:
 
             if derivo and not pase_hecho:
                 # El turno pausó al agente sin dejar confirmación: el pase se hace igual.
-                self.canal.derivar(conversacion)
+                if not self._pasar_a_candela(conversacion):
+                    raise ErrorDeEntrega("El pase a Candela no quedó asignado: la charla tiene «humano» pero hay que mirarla.")
             registro.info("[%s] -> %s mensaje(s)", conversacion, mandados)
         except ErrorDeEntrega:
             raise
         except Exception as e:
             raise ErrorDeEntrega(f"{type(e).__name__}: {e}") from e
+
+    def _pasar_a_candela(self, conversacion: str) -> bool:
+        """El pase en Chatwoot, con un segundo intento: son llamadas que se pueden repetir sin daño."""
+        return self.canal.derivar(conversacion) or self.canal.derivar(conversacion)
 
     def _mandar(self, conversacion: str, globo: Globo) -> int | None:
         if globo.tipo != "multimedia":

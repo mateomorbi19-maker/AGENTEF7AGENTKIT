@@ -152,7 +152,8 @@ class AlmacenSQL(_ConPrueba):
         def conectar():
             import psycopg  # solo hace falta en el servidor
 
-            return psycopg.connect(dsn, connect_timeout=10)
+            # Con tope por consulta: una base colgada no puede dejar una conversación trabada para siempre.
+            return psycopg.connect(dsn, connect_timeout=10, options="-c statement_timeout=15000")
 
         return cls(conectar, "%s")
 

@@ -44,6 +44,8 @@ from .prompt import (
     frases_paso_1bis,
     leer_bloques,
     leer_metadatos_catalogo,
+    interesa_comparar,
+    nombra_fundas,
     nombra_tapizado,
     pedido_de_material,
 )
@@ -57,6 +59,7 @@ from .salida import (
     salida_comercial_confirmada,
     sin_afirmar_disponibilidad,
     sin_negar_fotos,
+    sin_pregunta_de_comparacion,
     texto_para_memoria,
     una_sola_pregunta,
     verificar_memoria_comercial,
@@ -267,8 +270,12 @@ class AgenteF7:
 
     # -- El turno -------------------------------------------------------------
 
-    def responder(self, texto: str) -> ResultadoTurno:
-        """Un lote del cliente. Devuelve los globos que le llegarían y el detalle."""
+    def responder(self, texto: str, comando_borrar: bool | None = None) -> ResultadoTurno:
+        """Un lote del cliente. Devuelve los globos que le llegarían y el detalle.
+
+        `comando_borrar`: en el servidor, quien llama sabe si el lote es el comando «borrar»
+        escrito (un audio que dice «borrar» no lo es) y lo pasa. Sin pasar, se mira el texto.
+        """
         sesion = self.sesion
         message_id = sesion.nuevo_message_id()
         sesion.salientes.clear()
@@ -282,7 +289,7 @@ class AgenteF7:
             )
 
         # b. «borrar»: época nueva, sin «humano», memoria nueva.
-        if es_comando_borrar(texto):
+        if es_comando_borrar(texto) if comando_borrar is None else comando_borrar:
             sesion.epoca = message_id
             sesion.etiquetas[:] = [e for e in sesion.etiquetas if not _es_humano(e)]
             self.memoria = []
@@ -341,6 +348,12 @@ class AgenteF7:
         pedido = pedido_de_material(texto, [t for rol, t in self.memoria if rol == "human"])
         detalle["pedido_de_material"] = pedido
         estado["reenvio_pedido"] = pedido["reenvio"]
+        # Cambio de guion del 21/11 (Mateo): «fundas» sin más son fundas a medida. El comparativo y
+        # «cuál de las dos opciones» van solo si el cliente nombró tapizado o preguntó por otras opciones.
+        del_cliente = [t for rol, t in self.memoria if rol == "human"] + [texto]
+        comparacion_permitida = interesa_comparar(del_cliente)
+        estado["fundas_son_a_medida"] = not comparacion_permitida and nombra_fundas(del_cliente)
+        detalle["comparacion_permitida"] = comparacion_permitida
         armado = ensamblar_prompt(
             estado, bloques, fecha_buenos_aires(), leer_metadatos_catalogo()
         )
@@ -359,6 +372,7 @@ class AgenteF7:
             # manden otra vez. Lo que ya tiene se repite solo si lo pide o si el modelo lo marca.
             reenvio_solo_marcado=not (pedido["reenvio"] or pedido["pide_envio"]),
             texto_cliente=texto,
+            comparacion_permitida=comparacion_permitida,
             # Pidió el video de «tipo tapizado» y recibió la pregunta del paso 1 bis: sale ese.
             producto_pendiente=(
                 "tipo tapizado"
@@ -461,6 +475,8 @@ class AgenteF7:
             escrito = sin_negar_fotos(frases_tal_cual(corregir_frases(escrito), literales), catalogo)
             if not cotizo:
                 escrito = sin_afirmar_disponibilidad(escrito)
+            if not comparacion_permitida:
+                escrito = sin_pregunta_de_comparacion(escrito)
             return una_sola_pregunta(escrito)
 
         corregida = {

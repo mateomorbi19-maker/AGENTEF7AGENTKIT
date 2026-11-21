@@ -124,6 +124,9 @@ class ContextoTurno:
     # Prueba del 21/11: lo que escribió el cliente en este turno. buscar_precio lo usa solo para
     # saber qué cabina nombró («es 2020 doble cabina») cuando el modelo no la pasa.
     texto_cliente: str = ""
+    # Cambio de guion del 21/11: «fundas» sin más son fundas a medida. Solo si el cliente nombró
+    # tapizado o preguntó por otras opciones se pueden mostrar o cotizar las dos fundas.
+    comparacion_permitida: bool = True
 
     @property
     def account_id(self) -> int:

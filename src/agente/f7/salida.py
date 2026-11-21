@@ -885,6 +885,16 @@ def sin_afirmar_disponibilidad(texto: str) -> str:
 _PREGUNTA_MODALIDAD_PLANA = "quisieras la opcion de envio o colocarlo en nuestro taller"
 
 
+# Cambio de guion del 21/11 (Mateo): «Cual de las dos opciones se adapta mas…» va solo con el video
+# comparativo. Si el cliente pidió fundas sin más, esa pregunta no sale.
+_RE_PREGUNTA_DE_COMPARACION = re.compile(r"\bcual de (?:las|estas|esas) (?:dos|opciones)\b", _A)
+
+
+def sin_pregunta_de_comparacion(texto: str) -> str:
+    """Saca la pregunta de elegir entre las dos fundas."""
+    return _sin_oraciones(texto, lambda oracion, _i, _todas: bool(_RE_PREGUNTA_DE_COMPARACION.search(_plano(oracion))))
+
+
 def una_sola_pregunta(texto: str) -> str:
     """Saca las preguntas que el modelo agrega después de la pregunta de envío o taller."""
     def sobra(oracion, i, todas) -> bool:

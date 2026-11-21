@@ -142,6 +142,32 @@ _RX_COMPARA_FUNDAS = re.compile(
     r"dudo\s+entre|no\s+se\s+cual)\b",
     _A,
 )
+# Cambio de guion del 21/11 (Mateo): «fundas» sin más son fundas a medida. Las dos fundas (el video
+# comparativo, «cuál de las dos opciones», cotizar tipo tapizado) entran solo si el cliente nombró
+# tapizado o tapicería, o si pregunta por la diferencia o por otras opciones.
+_RX_INTERESA_COMPARAR = re.compile(
+    r"\b(?:re)?tapi[zc]\w*"
+    r"|\b(?:otra|otras|otro|otros)\s+(?:opcion\w*|tipos?|alternativas?|clases?|calidad\w*)\b"
+    r"|\bque\s+(?:tipos?|opciones|clases|variantes|alternativas)\b"
+    r"|\bmas\s+complet\w+|\bmejor\s+calidad\b|\balternativas?\b"
+    # Quien pide ver todo lo que hacen también ve el tipo tapizado.
+    r"|\btodo\s+lo\s+que\b|\btod[oa]s\s+(?:los|las|sus)\b|\bproductos\b|\bcatalogos?\b|\bque\s+(?:hacen|venden|ofrecen)\b",
+    _A,
+)
+_RX_NOMBRA_FUNDAS = re.compile(r"\b(?:fundas?|forros?|cubre\s?(?:asientos?|butacas?))\b", _A)
+
+
+def interesa_comparar(textos) -> bool:
+    """¿Algún mensaje del cliente nombra tapizado o tapicería, o pregunta por la diferencia u otras opciones?"""
+    llanos = [_sin_tildes(t) for t in textos]
+    return any(_RX_INTERESA_COMPARAR.search(t) or _RX_COMPARA_FUNDAS.search(t) for t in llanos)
+
+
+def nombra_fundas(textos) -> bool:
+    """¿Algún mensaje del cliente pide fundas?"""
+    return any(_RX_NOMBRA_FUNDAS.search(_sin_tildes(t)) for t in textos)
+
+
 _RX_YA_DIJO_FUNDAS = re.compile(r"\bpor\s+encima\b|\bque\s+cubr\w+|\bpara\s+cubrir\b|\bproteg\w+", _A)
 _RX_VERBO_TAPIZAR = re.compile(r"\bretapi[zc]\w*|\btapi[zc](?:ar\w*|an|en|as|o|amos|eria|ero)\b", _A)
 _RX_PIDE_FOTOS = re.compile(r"\b(?:fotos?|fotitos?|imagen(?:es)?)\b", _A)
@@ -495,6 +521,12 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
     # Campaña de multimedia del 21/11: el cliente pidió ver material y recibió la pregunta del paso
     # 1 bis. Cuando la contesta, ese pedido sigue en pie (se había perdido y salió otro producto).
     # Re-prueba del 21/11: ante «no me cargó, me lo pasás de nuevo?» el modelo pasaba a Candela.
+    if entrada.get("fundas_son_a_medida") is True:
+        contexto += (
+            "\n- FUNDAS A MEDIDA: el cliente pidió fundas y no nombró tapizado ni tapicería. Son fundas a "
+            "medida: seguí su recorrido (paso 2 y después el 3). No mandes el video comparativo, no "
+            "preguntes cuál de las dos opciones y no cotices tipo tapizado."
+        )
     if entrada.get("reenvio_pedido") is True:
         contexto += "\n" + _aviso_de_reenvio(entrada.get("multimedia_registrada"), metadatos)
     pendiente = entrada.get("material_pendiente")

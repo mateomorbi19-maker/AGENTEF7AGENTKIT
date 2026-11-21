@@ -1053,3 +1053,128 @@ def test_una_pregunta_con_signo_tampoco_queda_sin_respuesta():
     a.responder("hola")
     r = a.responder("y tienen stock?")
     assert tipos(r) == ["derivacion"]
+
+
+# -- Cambio de guion del 21/11 (Mateo, probando por WhatsApp): «fundas» sin más son fundas a medida --
+# Con «Fundas para etios» el agente mandó el video comparativo y preguntó «Cual de las dos opciones
+# se adapta mas a lo que estas buscando?». Mateo: eso va solo si el cliente nombra tapizado o
+# tapicería (o pregunta la diferencia). Si dice solo «funda», son fundas a medida y sigue su recorrido.
+
+PREGUNTA_DE_COMPARACION = "Cual de las dos opciones se adapta mas a lo que estas buscando?"
+
+
+def test_el_guion_ya_no_manda_a_comparar_cuando_dicen_fundas():
+    recorrido = leer_bloques()["recorrido"]
+    assert "sin más es fundas a medida" in recorrido
+    assert "genérico no elige" not in recorrido and "compará ambas fundas" not in recorrido
+
+
+def test_las_herramientas_ya_no_piden_aclarar_cuando_dicen_fundas():
+    from agente.f7.multimedia.descripcion import DESCRIPCION_ENVIAR_MULTIMEDIA
+    from agente.f7.precios.descripcion import DESCRIPCION_BUSCAR_PRECIO
+
+    assert "no elige esa categoría" not in DESCRIPCION_ENVIAR_MULTIMEDIA
+    assert "sin más, es este producto" in DESCRIPCION_ENVIAR_MULTIMEDIA
+    assert "ni elección entre fundas a medida y tipo tapizado" not in DESCRIPCION_BUSCAR_PRECIO
+    assert "no agregues tipo tapizado si el cliente no lo nombró" in DESCRIPCION_BUSCAR_PRECIO
+
+
+@pytest.mark.parametrize("texto, esperado", [
+    ("Fundas para etios", False), ("hola precio", False), ("quiero unas fundas para mi gol", False),
+    ("cuanto salen las fundas de cuero para una hilux?", False),
+    ("fundas tipo tapizado para etios", True), ("hacen tapiceria?", True), ("quiero retapizar las butacas", True),
+    ("que diferencia hay entre las fundas?", True), ("cual me conviene?", True),
+    ("tienen otra opcion mas completa?", True), ("que tipos de fundas tienen?", True),
+])
+def test_cuando_cabe_mostrar_las_dos_fundas(texto, esperado):
+    from agente.f7.prompt import interesa_comparar
+
+    assert interesa_comparar([texto]) is esperado
+
+
+def test_si_solo_dijo_fundas_el_turno_avisa_que_son_a_medida():
+    a, modelo = agente([AIMessage("En qué te puedo ayudar?"), AIMessage("Dale")])
+    a.responder("hola precio")
+    a.responder("Fundas para etios")
+
+    assert "FUNDAS A MEDIDA" not in _sistema(modelo, 0), "todavía no nombró fundas"
+    assert "FUNDAS A MEDIDA" in _sistema(modelo, 1)
+
+
+@pytest.mark.parametrize("texto", [
+    "fundas tipo tapizado para etios", "que diferencia hay entre las fundas a medida y las otras?",
+])
+def test_si_nombro_tapizado_o_pregunto_la_diferencia_ese_aviso_no_va(texto):
+    a, modelo = agente([AIMessage("Dale")])
+    a.responder(texto)
+
+    assert "FUNDAS A MEDIDA" not in _sistema(modelo, 0)
+
+
+def test_si_el_modelo_igual_pide_el_comparativo_sale_la_presentacion_de_fundas_a_medida():
+    a, _ = agente([llamada("enviar_multimedia", "solicitudes", COMPARATIVO), AIMessage(PREGUNTA_DE_COMPARACION)])
+
+    r = a.responder("Fundas para etios")
+
+    assert r.error is None, r.error
+    assert piezas(r) == ["MP02"], "el video de presentación de fundas a medida, no el comparativo"
+    textos = [g.texto for g in r.globos if g.tipo == "texto"]
+    assert any(t.startswith("Cada funda se realiza a medida") for t in textos)
+    assert not any("dos opciones" in t for t in textos)
+
+
+def test_si_pregunta_la_diferencia_el_comparativo_y_su_pregunta_siguen_saliendo():
+    a, _ = agente([llamada("enviar_multimedia", "solicitudes", COMPARATIVO), AIMessage(PREGUNTA_DE_COMPARACION)])
+
+    r = a.responder("que diferencia hay entre las fundas a medida y las tipo tapizado?")
+
+    assert piezas(r) == ["MP01"]
+    assert [g.texto for g in r.globos if g.tipo == "texto"][-1] == PREGUNTA_DE_COMPARACION
+
+
+def test_si_el_modelo_compara_precios_y_el_cliente_solo_dijo_fundas_cotiza_solo_las_a_medida():
+    comparar = {"consultas": [{"producto": "fundas", "modelo": "Clio"}, {"producto": "tipo tapizado", "modelo": "Clio"}],
+                "tipo_solicitud": "comparacion"}
+    a, _ = agente([llamada("buscar_precio", "pedido", comparar), AIMessage("")])
+
+    r = a.responder("precio de fundas para clio\nen el taller")
+
+    assert r.error is None, r.error
+    cotizacion = [g.texto for g in r.globos if g.tipo == "cotizacion"]
+    assert len(cotizacion) == 1 and "$150.000" in cotizacion[0]
+    assert "tapizado" not in cotizacion[0].lower()
+    assert r.detalle["herramientas"][0]["resultado"]["estado"] == "cotizado"
+
+
+@pytest.mark.parametrize("texto", [
+    "Hola! mandame fotos y videos de todo lo que hacen así veo", "todos los productos",
+    "quisiera conocer cuales son los productos", "que productos tienen?", "me pasas el catalogo?",
+])
+def test_si_pide_ver_todo_se_le_pueden_mostrar_las_dos_fundas(texto):
+    # Quien pide ver todos los productos también ve el tipo tapizado: eso no cambió.
+    from agente.f7.prompt import interesa_comparar
+
+    assert interesa_comparar([texto]) is True
+
+
+def test_si_el_modelo_pide_la_presentacion_de_las_dos_fundas_sale_solo_la_de_a_medida():
+    # Las dos presentaciones juntas también terminan en el video comparativo: es el mismo caso.
+    las_dos = [{"producto": "fundas", "contenido": "presentacion"},
+               {"producto": "tipo tapizado", "contenido": "presentacion"}]
+    a, _ = agente([llamada("enviar_multimedia", "solicitudes", las_dos), AIMessage(PREGUNTA_DE_COMPARACION)])
+
+    r = a.responder("Fundas para etios")
+
+    assert r.error is None, r.error
+    assert piezas(r) == ["MP02"]
+    assert not any("dos opciones" in g.texto for g in r.globos)
+
+
+def test_si_pide_ver_todos_los_productos_sigue_saliendo_el_video_de_las_dos_fundas():
+    los_cuatro = [{"producto": p, "contenido": "presentacion"}
+                  for p in ("fundas", "tipo tapizado", "alfombra", "cubrevolante")]
+    a, _ = agente([llamada("enviar_multimedia", "solicitudes", los_cuatro), AIMessage("")])
+
+    r = a.responder("Hola! mandame fotos y videos de todo lo que hacen así veo")
+
+    assert piezas(r) == ["MP01", "AL01", "N8N01", "CV01"]

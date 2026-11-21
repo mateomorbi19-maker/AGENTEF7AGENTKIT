@@ -380,12 +380,47 @@ def _regla_de_fotos(solicitudes, contexto: ContextoTurno, catalogo: dict):
     return nuevas, cambios, " ".join(indicaciones) or None
 
 
+INDICACION_FUNDAS_A_MEDIDA = (
+    "El cliente pidió fundas sin nombrar tapizado: son fundas a medida. Se mandó su presentación, no la "
+    "comparación. Seguí el recorrido de fundas a medida, sin preguntar cuál de las dos opciones."
+)
+
+
+def _regla_de_comparacion(solicitudes, contexto: ContextoTurno):
+    """Cambio de guion del 21/11: sin tapizado nombrado, en vez del video comparativo va el de fundas a medida.
+
+    El comparativo sale por dos caminos: pidiendo `comparacion`, o pidiendo juntas la presentación de
+    fundas y la de tipo tapizado (el catálogo las resuelve con ese mismo video). Se cubren los dos.
+    """
+    if getattr(contexto, "comparacion_permitida", True) or not isinstance(solicitudes, list):
+        return solicitudes, [], None
+    de = lambda s, clave: s.get(clave) if isinstance(s, dict) else None  # noqa: E731
+    comparan = any(de(s, "contenido") == "comparacion" for s in solicitudes)
+    las_dos = (any(de(s, "producto") == "fundas" for s in solicitudes)
+               and any(de(s, "producto") == "tipo tapizado" for s in solicitudes))
+    if not comparan and not las_dos:
+        return solicitudes, [], None
+    resto = [s for s in solicitudes
+             if de(s, "contenido") != "comparacion" and not (las_dos and de(s, "producto") == "tipo tapizado")]
+    if not any(de(s, "producto") == "fundas" and de(s, "contenido") == "presentacion" for s in resto):
+        resto.insert(0, {"producto": "fundas", "contenido": "presentacion", "formato": "video"})
+    cambio = {"pedido": "comparacion" if comparan else "fundas y tipo tapizado",
+              "enviado": "presentacion de fundas a medida"}
+    return resto, [cambio], INDICACION_FUNDAS_A_MEDIDA
+
+
 def ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
-    """enviar_multimedia con la decisión del 21/11 sobre los pedidos de fotos (ver `_regla_de_fotos`)."""
+    """enviar_multimedia con las decisiones del 21/11 (ver `_regla_de_comparacion` y `_regla_de_fotos`)."""
+    try:
+        solicitudes, sin_comparar, indicacion_fundas = _regla_de_comparacion(solicitudes, contexto)
+    except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
+        sin_comparar, indicacion_fundas = [], None
     try:
         solicitudes, cambios, indicacion = _regla_de_fotos(solicitudes, contexto, cargar_catalogo())
     except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
         cambios, indicacion = [], None
+    cambios = sin_comparar + cambios
+    indicacion = " ".join(i for i in (indicacion_fundas, indicacion) if i) or None
     resultado = _ejecutar(solicitudes, contexto)
     if isinstance(resultado, dict) and "error" not in resultado:
         if cambios:

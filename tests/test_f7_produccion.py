@@ -627,10 +627,13 @@ def test_si_el_pase_no_quedo_asignado_no_se_le_confirma_al_cliente():
         [llamada("derivar_humano", "motivo", "pago"), AIMessage("Listo")], canal=canal
     )
 
-    servicio.atender("27", "ya quiero pagar la seña")
+    # No se le afirma al cliente, y no queda callado: quien llama se entera y avisa.
+    with pytest.raises(ErrorDeEntrega, match="pase"):
+        servicio.atender("27", "ya quiero pagar la seña")
 
     assert canal.mandado() == [("texto", SALUDO_INICIAL)]
     assert "humano" in canal.etiquetas_de["27"], "el agente igual queda pausado"
+    assert canal.escrituras().count("assignments") == 2, "se intenta una vez más antes de rendirse"
 
 
 def test_con_humano_no_se_llama_al_modelo_ni_se_manda_nada():
@@ -1211,3 +1214,90 @@ def test_lo_que_estaba_en_cola_antes_de_un_borrar_no_se_contesta():
     assert canal.mandado() == [] and modelo.entradas == [], "ni se piensa: no se gasta un token"
     assert almacen.cargar("27") is None
     assert resultado.globos == []
+
+
+# -- Correcciones de la revisión del 21/11 ---------------------------------------------
+
+
+def test_si_una_persona_toma_la_charla_no_queda_guardado_lo_que_no_se_mando(media):
+    canal = CanalDeMentira()
+
+    class ModeloLento(ModeloFalso):
+        def invoke(self, mensajes):
+            canal.etiquetas_de["27"] = ["humano"]
+            return super().invoke(mensajes)
+
+    servicio, _, almacen, _, _ = atencion(
+        [], canal=canal, media=media,
+        modelo=ModeloLento([llamada("buscar_precio", "pedido", PEDIDO_CLIO), AIMessage("")]),
+    )
+
+    servicio.atender("27", "hola, precio de fundas para clio\nen el taller")
+
+    assert canal.mandado() == []
+    assert almacen.cargar("27") is None, "si no salió, la memoria no puede decir que el video y la cotización se mandaron"
+    assert almacen.turnos("27")[0]["sin_envio"] == "humano"
+
+
+def test_si_whatsapp_rechaza_el_video_no_sigue_como_si_nada(media):
+    canal = CanalDeMentira()
+    canal.estados_de_entrega = ["failed"]
+    servicio, _, _, _, _ = atencion(
+        [llamada("buscar_precio", "pedido", PEDIDO_CLIO), AIMessage("")], canal=canal, media=media
+    )
+
+    with pytest.raises(ErrorDeEntrega, match="MP02"):
+        servicio.atender("27", "hola, precio de fundas para clio\nen el taller")
+
+    assert "$150.000" not in " ".join(texto for _, texto in canal.mandado())
+
+
+def test_si_llega_borrar_mientras_espera_la_entrega_del_video_no_manda_lo_que_sigue(media):
+    canal = CanalDeMentira()
+    donde = {}
+    original = canal.esperar_entrega
+
+    def esperar(conversacion, ident, **extra):
+        donde["servicio"].pedir_corte("27")
+        return original(conversacion, ident, **extra)
+
+    canal.esperar_entrega = esperar
+    servicio, _, _, _, _ = atencion(
+        [llamada("buscar_precio", "pedido", PEDIDO_CLIO), AIMessage("")], canal=canal, media=media
+    )
+    donde["servicio"] = servicio
+
+    servicio.atender("27", "hola, precio de fundas para clio\nen el taller")
+
+    assert canal.mandado()[-1][0] == "archivo", "la cotización que venía después ya no sale"
+
+
+def test_un_audio_que_dice_borrar_no_es_el_comando():
+    servicio, canal, _, modelo, _ = atencion([AIMessage("Dale")])
+
+    servicio.atender("27", "Borra todo.", borrar=False)  # así llega lo que no es el comando escrito
+
+    assert ("texto", ACK_BORRAR) not in canal.mandado()
+    assert len(modelo.entradas) == 1, "se contesta como cualquier mensaje"
+
+
+def test_un_audio_que_no_se_entiende_pasa_a_candela():
+    canal = CanalDeMentira()
+    canal.bajar = lambda direccion, tope: (b"audio", "audio/ogg")
+    servicio, _, _, modelo, _ = atencion([AIMessage("no debería salir")], canal=canal)
+    lector = LectorF7(canal, transcribir=lambda datos, tipo, nombre: "")
+
+    with servidor(servicio, canal, lector=lector) as web:
+        web.post(f"/chatwoot/{TOKEN}", json=evento("", conversacion=27, attachments=[AUDIO]))
+        assert esperar(lambda: canal.asignado.get("27") == 3)
+
+    assert canal.mandado() == [] and modelo.entradas == []
+
+
+def test_el_error_de_la_base_no_muestra_la_clave():
+    from agente.f7.produccion import texto_sin_secretos
+
+    dsn = "postgres//usuario:CLAVE-SECRETA@servidor:5432/base"
+    limpio = texto_sin_secretos(f'missing "=" after "{dsn}"', [dsn, ""])
+
+    assert "CLAVE-SECRETA" not in limpio and "missing" in limpio

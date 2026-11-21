@@ -57,6 +57,8 @@ class LectorF7(Lector):
                 continue
             if dicho:
                 partes.append(dicho)
+            else:
+                a_una_persona = a_una_persona or "llegó un audio y no se entiende lo que dice"
 
         if mensaje.texto:
             partes.append(mensaje.texto)

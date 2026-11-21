@@ -62,6 +62,13 @@ _FORMATO_VIEJO = ("Respetá un formato expresamente solicitado. Si pidió solo f
 _FORMATO_NUEVO = ("Si pide un video, usá video. Si pide fotos de un producto, pedí igual su material: cuando no hay "
                   "fotos el flujo manda el video, o las fotos de diseños si ya lo tiene. No avises el cambio, no "
                   "digas que son fotos y nunca digas que no hay fotos. Si el resultado trae `indicacion`, seguila.")
+# Cambio de guion del 21/11 (Mateo, probando por WhatsApp): «fundas» sin más son fundas a medida.
+_FUNDAS_VIEJO = ("El enum `fundas` significa exclusivamente fundas a medida. Una mención genérica del cliente a "
+                 "«fundas» no elige esa categoría: resolvé si quiere conocer ambas alternativas o una concreta, "
+                 "usando el contexto o una aclaración breve.")
+_FUNDAS_NUEVO = ("El enum `fundas` significa fundas a medida. Si el cliente dice «funda» o «fundas» sin más, es "
+                 "este producto: no pidas aclaración ni mandes la comparación. La comparación va solo si nombró "
+                 "tapizado, tapizar o tapicería, o si pregunta la diferencia entre las dos fundas.")
 _SOLICITUDES_VIEJO = "Conservá foto/video según lo pedido."
 _SOLICITUDES_NUEVO = "Si pide video, formato video."
 
@@ -115,6 +122,8 @@ def material_que_existe(catalogo: dict) -> str:
 
 
 assert _FORMATO_VIEJO in DESCRIPCION_BASE and _SOLICITUDES_VIEJO in SOLICITUDES_BASE
+assert _FUNDAS_VIEJO in DESCRIPCION_BASE
 DESCRIPCION_ENVIAR_MULTIMEDIA = (DESCRIPCION_BASE.replace(_FORMATO_VIEJO, _FORMATO_NUEVO)
+                                 .replace(_FUNDAS_VIEJO, _FUNDAS_NUEVO)
                                  + "\n" + material_que_existe(cargar_catalogo()) + "\n")
 DESCRIPCION_SOLICITUDES = SOLICITUDES_BASE.replace(_SOLICITUDES_VIEJO, _SOLICITUDES_NUEVO)

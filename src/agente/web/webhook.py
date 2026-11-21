@@ -316,7 +316,7 @@ def crear_app(
         registro.info("[%s] no contesto: mientras esperaba, %s", conversacion, motivo)
         return True
 
-    async def responder_f7(conversacion: str, texto: str, corte: int) -> None:
+    async def responder_f7(conversacion: str, texto: str, corte: int, borrar: bool) -> None:
         """El turno de F7: carga la conversación, piensa, guarda y manda por Chatwoot.
 
         Todo eso bloquea (la base, el modelo, Chatwoot), así que va a un hilo
@@ -325,7 +325,7 @@ def crear_app(
         error y la conversación pasa a una persona.
         """
         try:
-            await asyncio.to_thread(f7.atender, conversacion, texto, corte)
+            await asyncio.to_thread(f7.atender, conversacion, texto, corte, borrar)
         except Exception as e:
             de_chatwoot = isinstance(e, ErrorDeChatwoot) or getattr(e, "de_chatwoot", False)
             await algo_se_rompio(
@@ -335,7 +335,7 @@ def crear_app(
                 "envio" if de_chatwoot else "modelo",
             )
 
-    async def responder(conversacion: str, texto: str) -> None:
+    async def responder(conversacion: str, texto: str, borrar: bool = False) -> None:
         """Le pasa la ráfaga al agente y manda la respuesta por Chatwoot."""
         # (F7) Se anota antes de esperar el turno: si mientras espera llega un
         # «borrar», este lote es de antes y ya no se contesta.
@@ -353,7 +353,7 @@ def crear_app(
             registro.info("[%s] %s", conversacion, _CONTROL.sub(" ", texto)[:200])
 
             if f7 is not None:
-                await responder_f7(conversacion, texto, corte_f7)
+                await responder_f7(conversacion, texto, corte_f7, borrar)
                 return
 
             try:
@@ -566,6 +566,11 @@ def crear_app(
         )
         if f7 is not None:
             registro.info("Contesta el agente de F7 - %s", f7.salud())
+            # Cada turno de F7 ocupa un hilo mientras piensa y manda: con los pocos que
+            # vienen por defecto, una tanda de chats nuevos dejaría a los demás esperando.
+            from concurrent.futures import ThreadPoolExecutor
+
+            asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=32))
         cuidar_el_permiso = (
             asyncio.create_task(mantener_el_permiso(avisos))
             if avisos.activos and avisos.metodo == "google"
@@ -706,7 +711,7 @@ def crear_app(
             # va ya.
             f7.pedir_corte(entrante.conversacion)
             buffer.descartar(entrante.conversacion)
-            en_segundo_plano(responder(entrante.conversacion, entrante.texto))
+            en_segundo_plano(responder(entrante.conversacion, entrante.texto, True))
             return JSONResponse({"estado": "borrar"})
 
         decision = tope.anotar(entrante.conversacion)
