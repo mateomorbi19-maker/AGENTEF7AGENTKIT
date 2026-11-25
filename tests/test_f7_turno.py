@@ -486,7 +486,8 @@ def test_la_pregunta_de_modalidad_reformulada_sale_con_la_frase_del_guion():
     reformulada = ("Para poder darte el precio necesito saber si preferís envío o retirarlo en nuestro taller en CABA. "
                    "¿Cuál de las dos opciones te queda mejor?")
     a, _ = agente([AIMessage("Dale"), AIMessage(reformulada)])
-    a.responder("hola")
+    # (25/11) Con un producto nombrado: sin producto, a quien pide precio le toca la pregunta del paso 1.
+    a.responder("hola, alfombras para un gol")
 
     r = a.responder("me decis el precio?")
 
@@ -1192,7 +1193,500 @@ def test_pedir_las_dos_fundas_es_pedir_las_dos():
 
 def test_si_el_agente_ya_nombro_el_tipo_tapizado_no_se_le_saca_al_pedido():
     a, _ = agente([AIMessage("Tenemos fundas a medida y tipo tapizado"), AIMessage("Dale")])
-    a.responder("precio para clio")
+    a.responder("que productos tienen para un clio?")  # sale la lista, que nombra las fundas tipo tapizado
     r = a.responder("esa tambien")
 
     assert r.detalle["comparacion_permitida"] is True
+
+
+# ==== Conversación 14 de Chatwoot (pruebas del dueño de F7 del 21/11, corregidas el 24/11) ====
+
+# -- Prueba 1: «Funda para 208» → «Envío» y el agente no contestó nada ------------------------
+# buscar_precio pidió aclarar entre «208» y «208 GT», y el filtro que saca la pregunta de las
+# dos fundas borró esa aclaración.
+
+PLANILLA_208 = [{"title": "Fundas a medida", "sheetId": 877828453, "values": [
+    ["PEUGEOT"],
+    ["Marca y Modelo de vehículo", "Juego completo (5 plazas)", "", "2 ASIENTOS INDIVIDUALES", ""],
+    ["", "EFECTIVO", "TRANF", "EFECTIVO", "TRANF"],
+    ["208", 140000, 150000, 80000, 90000],
+    ["208 GT", 160000, 170000, 90000, 95000]]}]
+FUNDAS_208 = {"consultas": [{"producto": "fundas", "modelo": "208"}], "tipo_solicitud": "consulta"}
+ACLARACION_208 = "Para fundas, cuál de estas opciones corresponde a tu vehículo: 208 o 208 GT?"
+
+
+def agente_con(planilla, respuestas):
+    modelo = ModeloFalso(respuestas)
+    leer = lambda titulos: [copy.deepcopy(h) for h in planilla if h["title"] in titulos]  # noqa: E731
+    return AgenteF7(modelo, leer_hojas=leer), modelo
+
+
+@pytest.mark.parametrize("del_modelo", ["", "Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: 208 o 208 GT?"])
+def test_la_aclaracion_de_precios_le_llega_al_cliente_que_solo_dijo_funda(del_modelo):
+    a, _ = agente_con(PLANILLA_208, [
+        AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
+        llamada("buscar_precio", "pedido", FUNDAS_208), AIMessage(del_modelo),
+    ])
+    a.responder("Funda para 208")
+
+    r = a.responder("Envío")
+
+    assert r.error is None, r.error
+    assert r.detalle["comparacion_permitida"] is False and r.detalle["modalidad"] == "envio"
+    assert [(g.tipo, g.texto) for g in r.globos] == [("texto", ACLARACION_208)]
+    assert "humano" not in a.sesion.etiquetas
+
+
+# -- Prueba 3: el horario y el link de la ubicación salieron pegados en un mismo globo ----------
+# El modelo escribió las tres frases fijas en renglones seguidos. Cada una va en su mensaje.
+
+DIRECCION = "📍La dirección es Av. Olivera 1265 , CABA"
+LINK_UBICACION = ("Nuestra ubicación exacta la podes ver ingresando a este link "
+                  "https://maps.app.goo.gl/Nsyib1THu4WCN2L8A?g_st=ipc")
+
+
+@pytest.mark.parametrize("del_modelo", [
+    "📍La dirección es Av. Olivera 1265 , CABA.\n" + HORARIO + "\n" + LINK_UBICACION,   # lo que pasó
+    "📍La dirección es Av. Olivera 1265 , CABA. " + HORARIO + " " + LINK_UBICACION,
+    HORARIO + "\n📍La dirección es Av. Olivera 1265 , CABA.\n" + LINK_UBICACION,
+])
+def test_la_direccion_el_horario_y_el_link_salen_cada_uno_en_su_mensaje(del_modelo):
+    a, _ = agente([AIMessage(del_modelo)])
+
+    r = a.responder("Dirección\nY horarios de atención")
+
+    assert r.error is None, r.error
+    assert sorted(_textos(r)) == sorted([DIRECCION, HORARIO, LINK_UBICACION])
+
+
+def test_el_horario_seguido_de_una_coma_sigue_siendo_una_sola_oracion():
+    # Lo que ya se cuidaba el 21/11: «…de 9 a 14 hs, así que los sábados…» no se corta.
+    a, _ = agente([AIMessage("Dale! " + HORARIO + ", así que los sábados a la tarde no")])
+    r = a.responder("atienden los sábados a la tarde?")
+    assert _textos(r) == ["Dale!", HORARIO + ", así que los sábados a la tarde no"]
+
+
+# -- Prueba 2: la lista de productos (puntos 2 y 3) ---------------------------------------------
+# «Precio de para Hilux» → la pregunta del paso 1 → «Si», «Mostrame» → el agente repitió la pregunta
+# dos veces más, reformulada y con los productos adentro. Pedido de Mateo: ahí nombra los productos
+# y pregunta si quiere conocer alguno en detalle. Cada una de las dos frases sale una sola vez.
+
+PREGUNTA_PASO_1 = ("Te gustaría recibir información de algun articulo en especial o quisieras conocer cuales son "
+                   "nuestros productos?")
+LISTA_DE_PRODUCTOS = ("Ofrecemos fundas a medida, fundas tipo tapizado, alfombras y cubrevolantes. "
+                      "¿Te gustaría conocer más en detalle alguno de esos productos?")
+# Como le llega al cliente: un globo por oración, sin el signo de apertura (como todo lo demás).
+LISTA_EN_GLOBOS = ["Ofrecemos fundas a medida, fundas tipo tapizado, alfombras y cubrevolantes",
+                   "Te gustaría conocer más en detalle alguno de esos productos?"]
+# Lo que escribió el agente en la conversación 14, tal cual.
+PREGUNTA_REFORMULADA_1 = ("Te gustaría recibir información de algún artículo en especial (fundas, tipo tapizado, "
+                          "alfombras, cubrevolante) o preferís que te muestre todos nuestros productos?")
+PREGUNTA_REFORMULADA_2 = ("Me contás qué artículo te interesa? Podés elegir entre fundas a medida, tipo tapizado, "
+                          "alfombras o cubrevolante, o si preferís te muestro todos nuestros productos")
+PREGUNTA_DE_CIERRE = "Alguno de estos te interesó en particular para avanzar con la cotización para tu Hilux?"
+LOS_CUATRO = [{"producto": p, "contenido": "presentacion"}
+              for p in ("fundas", "tipo tapizado", "alfombra", "cubrevolante")]
+PASE_A_CANDELA = "La conversación quedó asignada a Candela para continuar con tu consulta."
+
+
+def test_el_guion_tiene_la_lista_de_productos_que_dicto_mateo():
+    recorrido = leer_bloques()["recorrido"]
+    assert "«" + PREGUNTA_PASO_1 + "»" in recorrido and "«" + LISTA_DE_PRODUCTOS + "»" in recorrido
+    paso_1 = recorrido.split("\n1 bis.")[0]
+    assert "una sola vez" in paso_1 and "ni con productos adentro" in paso_1
+    # La regla de decisión ya no manda a repetir la pregunta del paso 1.
+    assert "la lista de productos del paso 1" in leer_bloques()["decision"]
+
+
+def test_si_pide_que_le_muestren_sin_nombrar_un_producto_sale_la_lista():
+    a, modelo = agente([AIMessage(PREGUNTA_PASO_1), AIMessage(LISTA_DE_PRODUCTOS)])
+    primero = a.responder("Precio de para Hilux")
+    assert _textos(primero) == [PREGUNTA_PASO_1] and "LISTA DE PRODUCTOS" not in _sistema(modelo, 0)
+
+    r = a.responder("Si\nMostrame")
+
+    assert r.error is None, r.error
+    assert _textos(r) == LISTA_EN_GLOBOS and tipos(r) == ["texto", "texto"]
+    assert r.detalle["lista_de_productos"] == "listar"
+    sistema = _sistema(modelo, 1)
+    assert "- LISTA DE PRODUCTOS:" in sistema and "«" + LISTA_DE_PRODUCTOS + "»" in sistema.split("- LISTA DE PRODUCTOS:")[1]
+    assert "Lista de productos" in sistema.rsplit("ACCIÓN FINAL:", 1)[1]
+    assert a.memoria[-1] == ("ai", LISTA_DE_PRODUCTOS)
+
+
+@pytest.mark.parametrize("del_modelo", [PREGUNTA_REFORMULADA_1, PREGUNTA_REFORMULADA_2, PREGUNTA_PASO_1,
+                                        "¿Te gustaría recibir información de algún artículo en especial o "
+                                        "quisieras conocer cuáles son nuestros productos?"])
+def test_si_el_modelo_repite_o_reformula_la_pregunta_del_paso_1_sale_la_lista(del_modelo):
+    a, _ = agente([AIMessage(PREGUNTA_PASO_1), AIMessage(del_modelo)])
+    a.responder("Precio de para Hilux")
+
+    r = a.responder("Si\nMostrame")
+
+    assert _textos(r) == LISTA_EN_GLOBOS
+    assert r.detalle["salida_modelo"] == del_modelo, "el detalle conserva lo que escribió el modelo"
+    assert a.memoria[-1] == ("ai", LISTA_DE_PRODUCTOS), "en la memoria queda lo que se mandó"
+
+
+def test_la_pregunta_del_paso_1_sale_siempre_tal_cual_y_sin_productos_adentro():
+    a, _ = agente([AIMessage(PREGUNTA_REFORMULADA_1)])
+    r = a.responder("Precio de para Hilux")
+    assert _textos(r) == [PREGUNTA_PASO_1]
+    assert a.memoria[-1] == ("ai", PREGUNTA_PASO_1)
+
+
+def test_si_de_entrada_pregunta_que_productos_hay_sale_la_lista():
+    a, modelo = agente([AIMessage(PREGUNTA_PASO_1)])  # aunque el modelo haga la pregunta del paso 1
+    r = a.responder("Hola, qué productos tienen?")
+    assert _textos(r) == LISTA_EN_GLOBOS and "- LISTA DE PRODUCTOS:" in _sistema(modelo, 0)
+
+
+def test_con_la_pregunta_ya_hecha_el_turno_avisa_que_no_se_repite():
+    # «Precio» → pregunta del paso 1 → «para una hilux 2017»: sigue sin nombrar un producto.
+    a, modelo = agente([AIMessage(PREGUNTA_PASO_1), AIMessage(PREGUNTA_REFORMULADA_1)])
+    a.responder("Precio")
+
+    r = a.responder("para una hilux 2017")
+
+    assert r.detalle["lista_de_productos"] == "ya_preguntada"
+    assert "- PREGUNTA DEL PASO 1 YA HECHA:" in _sistema(modelo, 1)
+    assert _textos(r) == LISTA_EN_GLOBOS
+
+
+def _hasta_la_lista(*despues):
+    """Una conversación que ya tuvo la pregunta del paso 1 y la lista de productos."""
+    a, modelo = agente([AIMessage(PREGUNTA_PASO_1), AIMessage(LISTA_DE_PRODUCTOS), *despues])
+    a.responder("Precio de para Hilux")
+    a.responder("Si\nMostrame")
+    return a, modelo
+
+
+def test_despues_de_la_lista_si_acepta_sin_elegir_van_los_cuatro_productos():
+    a, modelo = _hasta_la_lista(llamada("enviar_multimedia", "solicitudes", LOS_CUATRO), AIMessage(""))
+
+    r = a.responder("Si por Fabbro\nPor favor")
+
+    assert r.detalle["lista_de_productos"] == "ya_enviada"
+    aviso = _sistema(modelo, 2).split("- LISTA DE PRODUCTOS YA ENVIADA:")[1].split("\n")[0]
+    assert "no las repitas" in aviso and "los cuatro" in aviso
+    assert piezas(r) == ["MP01", "AL01", "N8N01", "CV01"] and _textos(r) == []
+
+
+@pytest.mark.parametrize("del_modelo", [PREGUNTA_REFORMULADA_2, LISTA_DE_PRODUCTOS, PREGUNTA_PASO_1])
+def test_la_lista_de_productos_no_sale_dos_veces(del_modelo):
+    # Si el modelo igual vuelve a preguntar, esa pregunta no sale. Y el cliente no queda sin
+    # respuesta: la conversación pasa a Candela, como cuando habría que repetir una aclaración.
+    a, _ = _hasta_la_lista(AIMessage(del_modelo))
+
+    r = a.responder("no entiendo")
+
+    assert r.error is None, r.error
+    assert [(g.tipo, g.texto) for g in r.globos] == [("derivacion", PASE_A_CANDELA)]
+    assert r.detalle["preguntas_sacadas"] == ["producto"] and "humano" in a.sesion.etiquetas
+
+
+def test_despues_de_mostrar_los_productos_no_va_una_pregunta_de_cierre():
+    a, _ = _hasta_la_lista(llamada("enviar_multimedia", "solicitudes", LOS_CUATRO), AIMessage(PREGUNTA_DE_CIERRE))
+
+    r = a.responder("Todas las opciones\nMostrame")
+
+    assert tipos(r) == ["multimedia"] * 4 and "humano" not in a.sesion.etiquetas
+
+
+def test_si_la_pregunta_repetida_venia_con_otra_cosa_sale_lo_otro():
+    a, _ = _hasta_la_lista(AIMessage("Si, hacemos envios a Salta y a todo el pais.\n\n" + PREGUNTA_REFORMULADA_2))
+    r = a.responder("hacen envios a Salta?")
+    assert _textos(r) == ["Si, hacemos envios a Salta y a todo el pais"] and "humano" not in a.sesion.etiquetas
+
+
+def test_un_pedido_de_videos_de_todo_sigue_mandando_el_material_directo():
+    a, modelo = agente([llamada("enviar_multimedia", "solicitudes", LOS_CUATRO), AIMessage("")])
+    r = a.responder("Hola! mandame fotos y videos de todo lo que hacen así veo")
+    assert piezas(r) == ["MP01", "AL01", "N8N01", "CV01"]
+    assert "LISTA DE PRODUCTOS" not in _sistema(modelo, 0) and r.detalle["lista_de_productos"] is None
+
+
+def test_si_el_cliente_ya_nombro_un_producto_no_hay_aviso_de_lista():
+    a, modelo = agente([AIMessage("Qué modelo de vehículo tenés?"), AIMessage("Dale")])
+    a.responder("quiero fundas")
+    r = a.responder("mostrame")
+    assert r.detalle["lista_de_productos"] is None
+    assert "LISTA DE PRODUCTOS" not in _sistema(modelo, 1) and "PASO 1 YA HECHA" not in _sistema(modelo, 1)
+
+
+def test_despues_de_la_lista_el_producto_elegido_sigue_su_recorrido():
+    # Eligió las alfombras: sale su material y sigue el recorrido. El aviso de la lista ya no va.
+    a, modelo = _hasta_la_lista(
+        llamada("enviar_multimedia", "solicitudes", [{"producto": "alfombra", "contenido": "presentacion"}]),
+        AIMessage(PREGUNTA_MODALIDAD))
+
+    r = a.responder("las alfombras")
+
+    assert r.detalle["lista_de_productos"] is None and "LISTA DE PRODUCTOS" not in _sistema(modelo, 2)
+    assert piezas(r) == ["AL01", "N8N01"] and _textos(r)[-1].startswith("Quisieras la opción de envio")
+
+
+# -- Prueba 2, punto 6: eligió «Fundas tipo tapizado» y el agente le preguntó si quería retapizar --
+# Venía de ver el video comparativo. La pregunta del paso 1 bis es para quien pide retapizar, o
+# «fundas tipo tapizado» de entrada, sin que se lo hayan ofrecido.
+
+PREGUNTA_PASO_1BIS = "Quisieras cambiar tu tapizado o protegerlo con unas fundas que se colocan por encima?"
+# Lo que escribió el agente después de que el cliente contestara «Por encima».
+PREGUNTA_1BIS_REFORMULADA = ("Para poder avanzar con tu Hilux necesito que me confirmes si querés cambiar el tapizado "
+                             "original o colocar unas fundas que se coloquen por encima")
+PIDE_MODELO = "Qué modelo de vehículo tenés?"
+VIDEO_TIPO_TAPIZADO = [{"producto": "tipo tapizado", "contenido": "presentacion"}]
+
+
+def test_el_guion_ya_no_manda_a_preguntar_por_retapizar_a_quien_elige_lo_ofrecido():
+    recorrido = leer_bloques()["recorrido"]
+    paso_1bis = recorrido.split("\n1 bis.")[1].split("\n2. ")[0]
+    assert "sin que se las hayamos ofrecido" in paso_1bis
+    assert "Si ya le ofrecimos el tipo tapizado" in paso_1bis and "no hagas esta pregunta" in paso_1bis
+    assert "no la repitas ni la reformules" in paso_1bis
+
+
+def test_si_elige_tipo_tapizado_de_la_lista_no_se_le_pregunta_por_retapizar():
+    a, modelo = _hasta_la_lista(AIMessage(PIDE_MODELO))
+
+    r = a.responder("Fundas tipo tapizado")
+
+    sistema = _sistema(modelo, 2)
+    assert r.detalle["pregunta_tapizado_pendiente"] is False and AVISO_PASO_1BIS not in sistema
+    assert r.detalle["tipo_tapizado_elegido"] is True
+    aviso = sistema.split("- TIPO TAPIZADO ELEGIDO:")[1].split("\n")[0]
+    assert "No hagas la pregunta del paso 1 bis" in aviso
+    assert _textos(r) == [PIDE_MODELO]
+
+
+def test_si_elige_tipo_tapizado_despues_de_ver_su_video_tampoco():
+    a, modelo = agente([llamada("enviar_multimedia", "solicitudes", LOS_CUATRO), AIMessage(""), AIMessage(PIDE_MODELO)])
+    a.responder("Hola! mandame videos de todo lo que hacen")
+
+    r = a.responder("Fundas tipo tapizado\nTengo una hilux 2017")
+
+    assert r.detalle["pregunta_tapizado_pendiente"] is False and r.detalle["tipo_tapizado_elegido"] is True
+    assert "- TIPO TAPIZADO ELEGIDO:" in _sistema(modelo, 2)
+
+
+def test_el_video_de_tipo_tapizado_solo_tambien_cuenta_como_ofrecido():
+    pregunta = frases_paso_1bis(leer_bloques())[0]
+    a, modelo = agente([AIMessage(pregunta), llamada("enviar_multimedia", "solicitudes", VIDEO_TIPO_TAPIZADO),
+                        AIMessage(""), AIMessage(PIDE_MODELO)])
+    a.responder("Hola, tenés algún video de las fundas tipo tapizado?")   # de entrada: se pregunta
+    assert piezas(a.responder("las que van por encima")) == ["TT01"]
+    r = a.responder("tipo tapizado quiero")
+    assert r.detalle["pregunta_tapizado_pendiente"] is False and r.detalle["tipo_tapizado_elegido"] is True
+
+
+@pytest.mark.parametrize("del_modelo", [PREGUNTA_PASO_1BIS, PREGUNTA_1BIS_REFORMULADA,
+                                        "¿Querés retapizar las butacas o preferís unas fundas que van por encima?"])
+def test_si_el_modelo_igual_pregunta_por_retapizar_esa_pregunta_no_sale(del_modelo):
+    a, _ = _hasta_la_lista(AIMessage(del_modelo + "\n\n" + PIDE_MODELO))
+
+    r = a.responder("Fundas tipo tapizado")
+
+    assert _textos(r) == [PIDE_MODELO]
+    assert r.detalle["preguntas_sacadas"] == ["retapizar"]
+    assert a.memoria[-1] == ("ai", PIDE_MODELO)
+
+
+def test_si_esa_pregunta_era_lo_unico_la_conversacion_pasa_a_candela():
+    a, _ = _hasta_la_lista(AIMessage(PREGUNTA_PASO_1BIS))
+    r = a.responder("Fundas tipo tapizado quiero")
+    assert [(g.tipo, g.texto) for g in r.globos] == [("derivacion", PASE_A_CANDELA)]
+    assert r.detalle["preguntas_sacadas"] == ["retapizar"]
+
+
+def test_pedir_tipo_tapizado_de_entrada_sigue_llevando_la_pregunta():
+    a, modelo = agente([AIMessage(PREGUNTA_PASO_1BIS)])
+    r = a.responder("precio de fundas tipo tapizado para una Hilux")
+    assert r.detalle["pregunta_tapizado_pendiente"] is True and r.detalle["tipo_tapizado_elegido"] is False
+    assert _textos(r) == [PREGUNTA_PASO_1BIS] and "preguntas_sacadas" not in r.detalle
+
+
+def test_retapizar_despues_de_la_lista_sigue_llevando_la_pregunta():
+    a, modelo = _hasta_la_lista(AIMessage(PREGUNTA_PASO_1BIS))
+    r = a.responder("quiero retapizar los asientos de una hilux")
+    assert r.detalle["pregunta_tapizado_pendiente"] is True and AVISO_PASO_1BIS in _sistema(modelo, 2)
+    assert _textos(r) == [PREGUNTA_PASO_1BIS]
+
+
+def test_la_pregunta_de_retapizar_no_se_repite_si_el_cliente_ya_la_contesto():
+    # Conversación 14: «Por encima» y el agente volvió a preguntar lo mismo con otras palabras.
+    a, _ = agente([AIMessage(PREGUNTA_PASO_1BIS), AIMessage(PREGUNTA_1BIS_REFORMULADA + "\n\n" + PIDE_MODELO),
+                   AIMessage(PREGUNTA_PASO_1BIS + "\n\n" + PREGUNTA_MODALIDAD)])
+    a.responder("precio de fundas tipo tapizado")
+
+    r = a.responder("Por encima")
+    assert _textos(r) == [PIDE_MODELO] and r.detalle["preguntas_sacadas"] == ["retapizar"]
+
+    r = a.responder("una hilux 2017")  # y tampoco un turno después
+    assert not any("tapizado" in t for t in _textos(r)) and _textos(r)[-1].startswith("Quisieras la opción de envio")
+
+
+def test_si_el_cliente_solo_pidio_fundas_la_pregunta_de_retapizar_tampoco_sale():
+    a, _ = agente([AIMessage(PREGUNTA_PASO_1BIS + "\n\n" + PIDE_MODELO)])
+    r = a.responder("hola, quiero fundas")
+    assert _textos(r) == [PIDE_MODELO]
+
+
+def test_si_la_pregunta_quedo_pendiente_de_un_turno_anterior_se_puede_hacer_despues():
+    # Pidió retapizar, el modelo pidió antes el vehículo y recién después hace la pregunta: sale.
+    a, _ = agente([AIMessage(PIDE_MODELO), AIMessage(PREGUNTA_PASO_1BIS)])
+    a.responder("quiero retapizar")
+    r = a.responder("un gol")
+    assert _textos(r) == [PREGUNTA_PASO_1BIS] and "preguntas_sacadas" not in r.detalle
+
+
+# -- Prueba 2, punto 5: «la segunda opción de fundas», «completas en cuero» es tipo tapizado ------
+# El agente siguió con las fundas a medida. El guion ya decía que tipo tapizado es la funda
+# completa de cuero adelante y atrás.
+
+@pytest.mark.parametrize("texto", [
+    "La segunda opción de fundas\nLas del video\nCompletas en cuento\nCuero",   # conversación 14
+    "las completas", "completas en cuero", "todo cuero", "cuero entero", "la segunda",
+])
+def test_despues_de_ofrecer_las_dos_fundas_la_segunda_o_las_completas_es_tipo_tapizado(texto):
+    a, modelo = agente([llamada("enviar_multimedia", "solicitudes", COMPARATIVO), AIMessage(PREGUNTA_DE_COMPARACION),
+                        AIMessage(PREGUNTA_MODALIDAD)])
+    a.responder("que diferencia hay entre las fundas a medida y las tipo tapizado para una hilux?")
+
+    r = a.responder(texto)
+
+    assert r.detalle["tipo_tapizado_elegido"] is True
+    aviso = _sistema(modelo, 2).split("- TIPO TAPIZADO ELEGIDO:")[1].split("\n")[0]
+    assert "funda completa de cuero" in aviso and "No hagas la pregunta del paso 1 bis" in aviso
+    assert "FUNDAS A MEDIDA" not in _sistema(modelo, 2)
+
+
+def test_despues_de_los_videos_de_todos_los_productos_tambien():
+    a, modelo = agente([llamada("enviar_multimedia", "solicitudes", LOS_CUATRO), AIMessage(""), AIMessage("")])
+    a.responder("Hola! mandame videos de todo lo que hacen")
+    r = a.responder("La segunda opción de fundas\nLas del video\nCompletas en cuento\nCuero")
+    assert r.detalle["tipo_tapizado_elegido"] is True
+
+
+@pytest.mark.parametrize("texto", ["las completas", "todo cuero", "la segunda"])
+def test_sin_haber_ofrecido_las_dos_fundas_esas_palabras_no_eligen_nada(texto):
+    a, modelo = agente([AIMessage("Dale")])
+    r = a.responder(texto)
+    assert r.detalle["tipo_tapizado_elegido"] is False and "TIPO TAPIZADO ELEGIDO" not in _sistema(modelo, 0)
+
+
+def test_la_segunda_despues_de_unas_fotos_de_disenos_no_es_tipo_tapizado():
+    disenos = [{"producto": "fundas", "contenido": "disenos"}]
+    a, modelo = agente([llamada("enviar_multimedia", "solicitudes", COMPARATIVO), AIMessage(PREGUNTA_DE_COMPARACION),
+                        llamada("enviar_multimedia", "solicitudes", disenos, ident="t2"), AIMessage(""),
+                        AIMessage("")])
+    a.responder("que diferencia hay entre las fundas a medida y las tipo tapizado?")
+    a.responder("mostrame los diseños de las fundas a medida")
+    r = a.responder("la segunda")
+    assert r.detalle["tipo_tapizado_elegido"] is False
+
+
+def test_las_alfombras_completas_no_son_tipo_tapizado():
+    a, _ = _hasta_la_lista(AIMessage(""))
+    r = a.responder("las alfombras completas, con baúl")
+    assert r.detalle["tipo_tapizado_elegido"] is False
+
+
+def test_el_guion_dice_que_la_segunda_o_las_completas_es_tipo_tapizado():
+    recorrido = leer_bloques()["recorrido"]
+    paso_4 = recorrido.split("\n4. ")[1].split("\n5. ")[0]
+    for referencia in ("«la segunda»", "«las completas»", "«completas en cuero»", "«todo cuero»", "«cuero entero»"):
+        assert referencia in paso_4
+    assert "eligió tipo tapizado" in paso_4
+
+
+# -- Prueba 2: dos vehículos (Hilux y Renegade) ---------------------------------------------------
+
+def test_el_guion_pide_una_sola_consulta_de_precios_para_varios_vehiculos():
+    recorrido = leer_bloques()["recorrido"]
+    paso_5 = recorrido.split("\n5. ")[1]
+    assert "UNA sola llamada a buscar_precio con una consulta por vehículo" in paso_5
+    assert "el año de cada vehículo" in paso_5 and "no lo reescribas" in paso_5
+    assert "es el mismo producto para ese vehículo" in paso_5
+
+
+def test_el_turno_no_supone_que_la_cotizacion_es_un_solo_mensaje(monkeypatch):
+    # buscar_precio puede dejar más de un mensaje de cotización (uno por vehículo). El material
+    # del producto va antes del primero y los dos salen seguidos, en su orden.
+    from agente.f7.precios import herramienta as precios
+
+    def dos_mensajes(pedido, contexto, leer_hojas=None):
+        primero = contexto.sesion.mandar("cotizacion", "PRIMERO")
+        contexto.sesion.mandar("cotizacion", "SEGUNDO")
+        return {"estado": "cotizado", "cotizacion_enviada": True, "metodo_pago": "transferencia",
+                "envio": {"estado": "aceptado", "chatwoot_message_id": primero.chatwoot_message_id},
+                "items": [{"producto": "tipo tapizado", "modelo": m, "configuracion": "5 plazas", "cantidad": 1,
+                           "estado": "cotizado"} for m in ("Hilux", "Renegade")],
+                "continuacion_obligatoria": ""}
+
+    monkeypatch.setattr(precios, "ejecutar", dos_mensajes)
+    a, _ = _hasta_la_lista(llamada("buscar_precio", "pedido", {"consultas": []}), AIMessage(""))
+
+    r = a.responder("Fundas tipo tapizado para una hilux 2017 y una renegade, las coloco en el taller")
+
+    assert r.error is None, r.error
+    assert [(g.tipo, g.texto or g.datos.get("asset_id")) for g in r.globos] == [
+        ("multimedia", "TT01"), ("cotizacion", "PRIMERO"), ("cotizacion", "SEGUNDO")]
+    assert MARCA_MEMORIA in a.memoria[-1][1]
+
+
+# -- Repetición de la conversación 14 contra el modelo real (25/11): lo que todavía falló -------
+
+def test_si_pide_precio_sin_nombrar_un_producto_sale_la_pregunta_del_paso_1_escriba_lo_que_escriba_el_modelo():
+    # El modelo contestó: «No encontré el modelo del vehículo en tu mensaje. ¿Me confirmás qué modelo
+    # tenés, Hilux ya lo mencionaste, pero necesito saber si es para fundas a medida, tipo tapizado u
+    # otro producto?»
+    raro = ("No encontré el modelo del vehículo en tu mensaje. ¿Me confirmás qué modelo tenés, Hilux ya lo "
+            "mencionaste, pero necesito saber si es para fundas a medida, tipo tapizado u otro producto?")
+    a, modelo = agente([AIMessage(raro)])
+
+    r = a.responder("Precio de para Hilux")
+
+    assert _textos(r) == [PREGUNTA_PASO_1]
+    assert r.detalle["lista_de_productos"] == "preguntar" and "- PREGUNTA DEL PASO 1:" in _sistema(modelo, 0)
+    assert a.memoria[-1] == ("ai", PREGUNTA_PASO_1)
+
+
+def test_si_no_pide_precio_la_pregunta_del_paso_1_no_se_fuerza():
+    a, _ = agente([AIMessage(DIRECCION + "\n" + HORARIO)])
+    r = a.responder("Dirección\nY horarios de atención")
+    assert r.detalle["lista_de_productos"] is None and PREGUNTA_PASO_1 not in _textos(r)
+
+
+def test_si_pide_que_le_muestren_sale_la_lista_escriba_lo_que_escriba_el_modelo():
+    a, _ = agente([AIMessage(PREGUNTA_PASO_1), AIMessage("Claro, contame qué estás buscando así te ayudo")])
+    a.responder("Precio de para Hilux")
+    r = a.responder("Si\nMostrame")
+    assert _textos(r) == LISTA_EN_GLOBOS
+
+
+def test_si_acepta_despues_de_la_lista_y_el_modelo_no_muestra_nada_salen_los_cuatro_productos():
+    # El modelo contestó: «Disculpá, no llegué a entender bien eso último. ¿Me confirmás cuál de los
+    # productos te interesa: fundas a medida, fundas tipo tapizado, alfombras o cubrevolante?»
+    a, _ = _hasta_la_lista(AIMessage("Disculpá, no llegué a entender bien eso último. ¿Me confirmás cuál de los "
+                                     "productos te interesa: fundas a medida, fundas tipo tapizado, alfombras o "
+                                     "cubrevolante?"))
+
+    r = a.responder("Si por Fabbro\nPor favor")
+
+    assert r.error is None, r.error
+    assert piezas(r) == ["MP01", "AL01", "N8N01", "CV01"] and _textos(r) == []
+    assert "humano" not in a.sesion.etiquetas
+
+
+def test_no_manda_dos_veces_seguidas_el_mismo_mensaje():
+    # El cliente escribió de a mensajes cortos y recibió la pregunta de envío o taller dos veces en 10 segundos.
+    a, _ = agente([AIMessage(PREGUNTA_MODALIDAD), AIMessage(PREGUNTA_MODALIDAD), AIMessage(PREGUNTA_MODALIDAD)])
+    primero = a.responder("alfombras para un gol")
+    assert _textos(primero)[-1].startswith("Quisieras la opción de envio")
+
+    r = a.responder("alfombras quiero")
+    assert _textos(r) == [] and r.detalle["repetido"] is True and "humano" not in a.sesion.etiquetas
+
+    # Pasado un rato sí puede volver a preguntarlo.
+    a.sesion.registro("turno")["ultimo"]["t"] -= 600
+    assert _textos(a.responder("hola?"))[-1].startswith("Quisieras la opción de envio")

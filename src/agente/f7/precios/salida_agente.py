@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from .motor import PREGUNTA_ANIO, _rx, js_str, js_trim, nombre_limpio
+from .motor import _rx, es_pregunta_de_anio, js_str, js_trim, nombre_limpio
 
 INSTRUCCIONES = (
     "Consultar cuánto sale con un medio de pago no es confirmar una compra. Si pide comprar, pagar, reservar, "
@@ -58,9 +58,11 @@ def _aclaracion(pendiente: dict) -> tuple[str, list]:
     if len(opciones) > 1 and not conflicto:
         texto = (f"Para {_limpio(pendiente['producto'])}, ¿cuál de estas opciones corresponde a tu "
                  f"vehículo: {' o '.join(opciones)}?")
-    elif _limpio(pendiente.get("motivo")) == PREGUNTA_ANIO:
+    elif es_pregunta_de_anio(_limpio(pendiente.get("motivo"))):
         # Prueba del 21/11 (R26): la pregunta por el año va sola, sin «Opción publicada: …».
-        texto = PREGUNTA_ANIO
+        # Pedido de Mateo del 24/11: con más de un vehículo en el pedido dice de cuál
+        # («De qué año es tu Renegade?»). El motor ya la trae así.
+        texto = _limpio(pendiente.get("motivo"))
     else:
         texto = _limpio(pendiente.get("motivo")) + (
             f" Opción publicada: {opciones[0]}." if len(opciones) == 1 and not conflicto else "")

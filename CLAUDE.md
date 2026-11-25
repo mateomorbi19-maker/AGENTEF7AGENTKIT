@@ -54,6 +54,24 @@ Desde el 21/11 a la tarde está **en producción**: el servicio `agente_f7_kit` 
 
 Qué se probó: las pruebas de `tests/test_f7_produccion.py` (modelo y Chatwoot de mentira); los 14 archivos subidos por HTTP real a un Chatwoot de mentira (llegaron idénticos); el servidor real en modo F7 con «borrar», otra bandeja, token equivocado, foto y audio; las consultas de la base contra un Postgres embebido. **Qué no se probó:** WhatsApp y Chatwoot reales, el modelo real corriendo en el servidor y el conector de Postgres en el servidor. Eso se ve recién al desplegar.
 
+## Conversación 14 de Chatwoot (24 y 25/11)
+
+El dueño de F7 probó el agente por WhatsApp el 21/11 (conversación 14 de Chatwoot). Mateo pidió corregir lo que salió mal y repetir esas mismas conversaciones. Sus definiciones (son guion):
+
+- **«Pendiente de confirmación» no se dice nunca.** En una cotización parcial sale solo lo que se pudo cotizar; lo que falta se pregunta después (`continuacion_obligatoria`) o pasa a Candela. `mensaje()` en `precios/motor.py`.
+- **Lista de productos.** Si el cliente no nombró un producto y pide que le muestren («mostrame», «sí», «qué tienen»), sale tal cual: «Ofrecemos fundas a medida, fundas tipo tapizado, alfombras y cubrevolantes. ¿Te gustaría conocer más en detalle alguno de esos productos?». La pregunta del paso 1 y esa lista van una sola vez cada una. Si después acepta sin elegir, se manda el material de los cuatro. Está en el paso 1 del guion, en los avisos del turno (`lista_de_productos` en `turno.py` y `prompt.py`) y en `pregunta_de_productos_tal_cual` de `salida.py`. Cuando el código sabe qué frase toca (pide precio sin nombrar producto, o pide que le muestren), sale esa frase escriba lo que escriba el modelo.
+- **La pregunta de retapizar (paso 1 bis) no se hace** a quien elige el tipo tapizado que el agente ya le ofreció (lista, video comparativo o su video), ni se repite si ya se hizo o el cliente ya la contestó. `sin_pregunta_de_retapizar` en `salida.py`. «La segunda», «las completas», «completas en cuero», «todo cuero» después de ofrecer las dos fundas es tipo tapizado (`elige_tipo_tapizado` en `prompt.py`).
+- **Varios vehículos, mismo producto.** El primero con su texto completo y los siguientes cortos: con envío y fundas a medida, «…tiene un valor de $X para tu Hilux en el diseño y color que elijas» (más los dos párrafos) y, en mensaje aparte, «Para tu Renegade tiene un valor de $Y»; en los demás casos, «Para tu Renegade sale $Y.» en el mismo mensaje. Se usa «tu» y no «la/el» para no errarle al género. El texto de envío de fundas a medida ya no se pierde si el pedido tiene otros productos. Con más de un vehículo la pregunta del año nombra cuál («De qué año es tu Renegade?»).
+- **Tipo tapizado y años (25/11): «vale de ese año en adelante».** En la hoja TIPO TAPIZADO una fila con año cubre desde ese año hasta el anterior al de la fila siguiente del mismo vehículo. Las demás hojas no cambian. Al cliente se le nombra el vehículo con su año, no con el de la fila. `rangos_de` en `resolver()`.
+
+Otras correcciones de esa tanda:
+
+- El silencio después de «Envío» lo causaba `sin_pregunta_de_comparacion`, que borraba la aclaración «¿cuál de estas opciones corresponde a tu vehículo: 208 GT o 208?». Ahora saca solo la pregunta fija, y los filtros del texto final no tocan lo que deja dicho una herramienta (`corregir_lo_del_modelo`).
+- **Ráfagas de mensajes** (`web/webhook.py`, `canales/buffer.py`, `f7/produccion.py`): los lotes que esperan turno se contestan juntos, y una respuesta pensada antes de que llegara el mensaje siguiente no sale (como mucho dos descartes seguidos). Además el mismo mensaje no se manda dos veces dentro de 90 segundos.
+- Dirección, horario y link de ubicación salen cada uno en su mensaje.
+
+Verificado repitiendo las tres pruebas de la conversación 14 contra el modelo real, con los mismos mensajes y tiempos, en un servidor local con un Chatwoot de mentira. **Sin resolver, esperan a Mateo:** los videos y las fotos salen sin un texto que diga cuál es cuál (hace falta su frase), y la fila «PARTNER 2018» de TIPO TAPIZADO no tiene importes en la planilla.
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.

@@ -16,6 +16,12 @@ se guardó nada. Para el cliente y para la memoria, ese turno no existió.
 **El pase a Candela y «borrar» se hacen en Chatwoot al llegar a su mensaje**:
 primero la etiqueta, abrir y asignar (o sacar la etiqueta), y recién después
 la confirmación.
+
+**Si el cliente escribió algo más mientras el agente pensaba, la respuesta no
+sale.** Se pensó sin tener a la vista lo último, así que volvería a preguntar lo
+que ya está contestado. El turno se descarta igual que si hubiera fallado (ni se
+guarda ni se manda, pero queda anotado) y el servidor contesta ese lote de
+nuevo, junto con lo que llegó (`llego_algo` en `atender`; ver web/webhook.py).
 """
 
 from __future__ import annotations
@@ -37,6 +43,10 @@ registro = logging.getLogger("agente.f7.produccion")
 
 # En n8n, 2 segundos fijos entre un mensaje y el siguiente (también entre fotos).
 PAUSA_ENTRE_MENSAJES = 2.0
+
+# Cómo queda marcado el turno que se descartó porque el cliente siguió escribiendo
+# mientras el agente pensaba (la respuesta quedó vieja antes de salir).
+DESCARTADO_POR_NUEVOS = "descartado_por_mensajes_nuevos"
 
 
 class ErrorDeTurnoF7(Exception):
@@ -206,13 +216,20 @@ class AtencionF7:
         return agente
 
     def atender(self, conversacion: str, texto: str, corte: int | None = None,
-                borrar: bool | None = None) -> ResultadoTurno:
+                borrar: bool | None = None,
+                llego_algo: Callable[[], bool] | None = None) -> ResultadoTurno:
         """Un lote del cliente, de punta a punta. Bloquea: el servidor lo corre en un hilo aparte.
 
         `corte` es lo que devolvió `corte_actual` cuando el lote salió de la ráfaga
         (si no se pasa, se toma ahora). `borrar` dice si el lote es el comando
         «borrar» escrito por el cliente: el servidor lo sabe y lo pasa, para que
         un audio que dice «borrar» no borre nada (sin pasar, se mira el texto).
+
+        `llego_algo` es la pregunta «¿llegó algo nuevo de esta conversación?», que
+        contesta el servidor. Se hace con la respuesta ya pensada: si dice que sí,
+        esa respuesta quedó vieja y el turno se descarta (ni se guarda ni se manda).
+        El servidor lo ve con `descartado_por_nuevos` y contesta el lote de nuevo,
+        junto con lo que llegó.
 
         Lanza ErrorDeTurnoF7 si el turno no se pudo completar (no salió nada) y
         ErrorDeEntrega si Chatwoot no aceptó algo de lo que había que mandar.
@@ -253,6 +270,19 @@ class AtencionF7:
             resultado.detalle["nota"] = "Llegó «borrar» mientras el agente pensaba: el turno se descartó."
             return resultado
 
+        # ¿El cliente escribió algo más mientras el modelo pensaba? Lo pensado no tuvo a la
+        # vista lo último: ni se guarda ni se manda (tampoco el saludo, que sale con el turno
+        # que sí se mande). No se pierde: el servidor contesta este lote de nuevo, con lo nuevo.
+        if accion != "borrar" and llego_algo is not None and self._quedo_vieja(conversacion, llego_algo):
+            registro.info("[%s] escribió algo más mientras pensaba: la respuesta se descarta", conversacion)
+            resultado.detalle["accion"] = DESCARTADO_POR_NUEVOS
+            resultado.detalle["nota"] = (
+                "Llegaron mensajes nuevos mientras el agente pensaba: la respuesta se descartó "
+                "y el lote se contesta de nuevo, junto con lo que llegó."
+            )
+            self._anotar(conversacion, resultado, {"enviados": [], "sin_envio": "mensajes_nuevos"})
+            return resultado
+
         # ¿La tomó una persona mientras el modelo pensaba? El pase de este turno todavía no
         # está en Chatwoot: si la etiqueta ya figura ahí, la puso otro. No se manda nada y
         # tampoco se guarda: la memoria no puede decir que salió lo que no salió.
@@ -268,6 +298,22 @@ class AtencionF7:
         finally:
             self._anotar(conversacion, resultado, entrega)
         return resultado
+
+    def _quedo_vieja(self, conversacion: str, llego_algo: Callable[[], bool]) -> bool:
+        """Le pregunta al servidor si llegó algo nuevo. Si no se puede preguntar, la respuesta sale."""
+        try:
+            return bool(llego_algo())
+        except Exception as e:
+            registro.error("[%s] no se pudo saber si llegó algo nuevo (%s): la respuesta sale", conversacion, e)
+            return False
+
+    @staticmethod
+    def descartado_por_nuevos(resultado: ResultadoTurno) -> bool:
+        """Si ese turno se descartó porque el cliente escribió algo más mientras el agente pensaba.
+
+        Lo mira el servidor: ese lote no se contestó, hay que contestarlo junto con lo nuevo.
+        """
+        return resultado.detalle.get("accion") == DESCARTADO_POR_NUEVOS
 
     # -- Mandar lo que dejó el turno ------------------------------------------------
 

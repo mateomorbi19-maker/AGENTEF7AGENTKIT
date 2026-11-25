@@ -201,6 +201,113 @@ def _sin_tildes(texto: object) -> str:
     return _DIACRITICOS.sub("", unicodedata.normalize("NFD", t)).lower()
 
 
+# ---------------------------------------------------------------------------
+# Conversación 14 de Chatwoot (pedido de Mateo del 24/11).
+# - La lista de productos: si el cliente no nombró ningún producto y pide que le muestren o le
+#   cuenten qué hay, se le nombran los productos. La pregunta del paso 1 y esa lista van una sola
+#   vez cada una (el agente repitió la pregunta tres veces, reformulada y con productos adentro).
+# - El tipo tapizado que el agente ya ofreció y el cliente elige no lleva la pregunta del paso 1 bis.
+AVISO_LISTA_DE_PRODUCTOS = "LISTA DE PRODUCTOS"
+AVISO_TIPO_TAPIZADO = "TIPO TAPIZADO ELEGIDO"
+
+_RX_PASO_1 = re.compile(r"^1\. (.*?)^(?:1 bis|2)\. ", re.S | re.M)
+# Cualquier producto o trabajo de F7 que el cliente pueda nombrar. Ante la duda cuenta como
+# nombrado: la lista de productos es solo para quien todavía no dijo qué busca.
+_RX_NOMBRA_PRODUCTO = re.compile(
+    r"\b(?:fundas?|forros?|cubre\s?(?:asientos?|butacas?|volantes?)|(?:re)?tapi[zc]\w*|alfombras?|volantes?"
+    r"|cobertor(?:es)?|baul|techo|paneles|espuma|relleno|butacas?|asientos?)\b",
+    _A,
+)
+# «mostrame», «cuáles son», «qué tienen», «los productos».
+_RX_PIDE_VER_PRODUCTOS = re.compile(
+    r"\bmostr[ae]\w*|\bmuestr[ae]\w*|\bcuales\s+son\b|\bque\s+(?:tienen|tenes|ofrecen|venden)\b"
+    r"|\bque\s+hacen\s*(?:\?|\Z)|\b(?:que|cuales|los|sus|tus)\s+(?:productos|articulos)\b|\bquiero\s+ver\b",
+    _A,
+)
+# Lo que solo se entiende como respuesta a la pregunta del paso 1: «sí», «dale», «por favor», «todas».
+_RX_ACEPTA = re.compile(
+    r"(?:si+|sip|dale|ok|okey|oka|bueno|claro|obvio|porfa|por\s+favor|de\s+una|listo|perfecto|genial|joya"
+    r"|tod[oa]s?)\b",
+    _A,
+)
+_RX_CATALOGO_O_MOTOS = re.compile(r"\bcatalogos?\b|\bmotos?\b", _A)
+# «Tipo tapizado» nombrado como producto, y las maneras de elegirlo sin nombrarlo: es la funda
+# completa de cuero, la segunda de las dos fundas.
+_RX_TIPO_TAPIZADO = re.compile(r"\btipo\s+tapizados?\b", _A)
+_RX_FUNDA_COMPLETA = re.compile(
+    r"\bsegunda(?:\s+opcion)?\s+de\s+(?:las\s+)?fundas\b|\b(?:las?|unas?|fundas?)\s+(?:completas?|enteras?)\b"
+    r"|(?:\A|\n)\s*(?:completas?|enteras?)\b|\b(?:completas?|enteras?)\s+(?:en|de)\s+cuero\b"
+    r"|\btodo\s+(?:(?:de|en)\s+)?cuero\b|\bcuero\s+(?:entero|completo)\b",
+    _A,
+)
+_RX_LA_SEGUNDA = re.compile(r"\bla\s+segunda\b|\bsegunda\s+opcion\b", _A)
+_RX_OTRO_PRODUCTO = re.compile(r"\balfombras?\b|\bvolantes?\b|\bbaul\b|\bcobertor(?:es)?\b|\btecho\b", _A)
+
+
+def frases_paso_1(bloques: dict[str, str]) -> list[str]:
+    """Las frases literales del paso 1, en orden: la pregunta por el producto y la lista de productos.
+
+    Salen del guion, como las del paso 1 bis, para que sigan valiendo si Mateo las vuelve a redactar.
+    """
+    parrafo = _RX_PASO_1.search(bloques.get("recorrido") or "")
+    if not parrafo:
+        return []
+    return [_js_trim(f) for f in _RX_FRASE_EN_LINEA.findall(parrafo.group(1))]
+
+
+def nombra_producto(textos) -> bool:
+    """¿Algún mensaje del cliente nombra un producto o un trabajo de F7?"""
+    return any(_RX_NOMBRA_PRODUCTO.search(_sin_tildes(t)) for t in textos)
+
+
+def pide_ver_productos(texto: object, respondiendo_la_pregunta: bool = False) -> bool:
+    """¿El lote pide que le muestren o le cuenten qué productos hay?
+
+    `respondiendo_la_pregunta`: lo último que dijo el agente fue la pregunta del paso 1; ahí «sí»,
+    «dale» o «todas» también lo piden. Un pedido expreso de fotos o videos no cuenta (ese material
+    se manda directo), ni el catálogo, ni las motos, ni quien pide hablar con una persona.
+    """
+    t = _sin_tildes(texto)
+    if not t.strip() or _RX_PIDE_FOTOS.search(t) or _RX_PIDE_VIDEO.search(t) or _RX_CATALOGO_O_MOTOS.search(t):
+        return False
+    if clasificar_fase(texto) == "candela":
+        return False
+    if _RX_PIDE_VER_PRODUCTOS.search(t):
+        return True
+    if not respondiendo_la_pregunta:
+        return False
+    renglones = [" ".join(re.sub(r"[^a-z0-9]+", " ", r).split()) for r in t.split("\n")]
+    return any(_RX_ACEPTA.match(r) and len(r.split()) <= 4 for r in renglones if r)
+
+
+def pide_tapizar(texto: object) -> bool:
+    """¿El texto pide el trabajo con su verbo («retapizar», «tapizan») o cambiar el tapizado?"""
+    t = _sin_tildes(texto)
+    return bool(_RX_VERBO_TAPIZAR.search(t) or _RX_CAMBIAR_TAPIZADO.search(t))
+
+
+def ya_dijo_que_son_fundas(texto: object) -> bool:
+    """¿El texto ya contesta la pregunta del paso 1 bis? («por encima», «que cubran», «proteger»)."""
+    return bool(_RX_YA_DIJO_FUNDAS.search(_sin_tildes(texto)))
+
+
+def elige_tipo_tapizado(texto: object, las_dos_recien_ofrecidas: bool = False) -> bool:
+    """¿El lote elige las fundas tipo tapizado? Vale solo si el agente ya se las ofreció.
+
+    Por su nombre («fundas tipo tapizado», sin pedir retapizar) o por lo que son: «las completas»,
+    «completas en cuero», «todo cuero», «cuero entero», «la segunda opción de fundas». «La segunda»
+    sola cuenta solo si lo último que se le ofreció fueron las dos fundas.
+    """
+    t = _sin_tildes(texto)
+    if pide_tapizar(t):
+        return False
+    if _RX_TIPO_TAPIZADO.search(t):
+        return True
+    if _RX_OTRO_PRODUCTO.search(t):
+        return False
+    return bool(_RX_FUNDA_COMPLETA.search(t)) or (las_dos_recien_ofrecidas and bool(_RX_LA_SEGUNDA.search(t)))
+
+
 def pedido_de_material(texto: object, historial_humano=()) -> dict:
     """Qué pide el cliente en este lote: fotos, video o que le reenvíen lo que ya tiene.
 
@@ -528,6 +635,46 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
             "\n- FUNDAS A MEDIDA: el cliente pidió fundas y no nombró tapizado ni tapicería. Son fundas a "
             "medida: seguí su recorrido (paso 2 y después el 3). No mandes el video comparativo, no "
             "preguntes cuál de las dos opciones y no cotices tipo tapizado."
+        )
+    # Conversación 14 (24/11): la lista de productos. El guion sin esa frase (el original de n8n)
+    # no lleva estos avisos.
+    del_paso_1 = frases_paso_1(bloques)
+    lista = del_paso_1[1] if len(del_paso_1) > 1 else None
+    productos = entrada.get("lista_de_productos") if lista else None
+    if productos == "listar":
+        contexto += (
+            f"\n- {AVISO_LISTA_DE_PRODUCTOS}: el cliente todavía no nombró ningún producto y pide que le muestren "
+            "o le cuenten qué hay. Respondé solo esto, tal cual, sin herramientas y sin la pregunta del paso 1: "
+            f"«{lista}»"
+        )
+        accion_final = "Lista de productos: respondé solo esa frase, tal cual, sin herramientas en este turno."
+    elif productos == "preguntar":
+        contexto += (
+            "\n- PREGUNTA DEL PASO 1: el cliente pide precio y todavía no nombró ningún producto. No cotices ni "
+            f"asumas un producto. Respondé solo esto, tal cual y sin herramientas: «{del_paso_1[0]}»"
+        )
+        accion_final = "Falta el producto: respondé solo la pregunta del paso 1, tal cual, sin herramientas."
+    elif productos == "ya_preguntada":
+        contexto += (
+            "\n- PREGUNTA DEL PASO 1 YA HECHA: va una sola vez en la conversación. No la repitas ni la reformules, "
+            "tampoco con productos adentro. Si el cliente sigue sin nombrar un producto y hay que preguntarle, "
+            f"respondé solo con la lista de productos, tal cual: «{lista}»"
+        )
+    elif productos == "ya_enviada":
+        contexto += (
+            f"\n- {AVISO_LISTA_DE_PRODUCTOS} YA ENVIADA: la pregunta del paso 1 y la lista de productos ya salieron "
+            "en esta conversación: no las repitas ni las reformules, y no cierres preguntando cuál le interesó. Si "
+            "dice todos, todas las opciones o acepta sin nombrar ninguno, mandale con enviar_multimedia la "
+            "presentación de los cuatro productos (fundas, tipo tapizado, alfombra y cubrevolante), sin texto."
+        )
+    # Conversación 14 (24/11): eligió «Fundas tipo tapizado» después de ver el video comparativo y
+    # se le preguntó si quería retapizar. También «la segunda» o «las completas» son tipo tapizado.
+    if entrada.get("tipo_tapizado_elegido") is True:
+        contexto += (
+            f"\n- {AVISO_TIPO_TAPIZADO}: al cliente ya se le ofrecieron las fundas tipo tapizado (la funda completa "
+            "de cuero, la segunda de las dos fundas) y las eligió. No hagas la pregunta del paso 1 bis ni vuelvas a "
+            "preguntar cuál quiere: seguí el recorrido de fundas tipo tapizado (su material si todavía no lo vio, "
+            "el modelo del vehículo si falta, la modalidad si falta y buscar_precio)."
         )
     if entrada.get("reenvio_pedido") is True:
         contexto += "\n" + _aviso_de_reenvio(entrada.get("multimedia_registrada"), metadatos)

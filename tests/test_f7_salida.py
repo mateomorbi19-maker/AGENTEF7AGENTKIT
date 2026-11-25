@@ -857,3 +857,194 @@ def test_despues_de_la_pregunta_de_modalidad_no_va_otra_pregunta():
     # Sin la pregunta de modalidad no se toca nada.
     otro = "Qué modelo de vehículo es? Y de qué año?"
     assert una_sola_pregunta(otro) == otro
+
+
+# ================================================================ Conversación 14 de Chatwoot (24/11)
+# Prueba 1 del dueño: «Funda para 208» → «Envío» y el agente no contestó. La aclaración de la
+# herramienta («Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: 208 GT o 208?») se
+# borraba como si fuera la pregunta de elegir entre las dos fundas.
+
+ACLARACION_208 = "Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: 208 GT o 208?"
+
+
+@pytest.mark.parametrize("texto", [
+    ACLARACION_208,
+    "Para alfombra, ¿cuál de estas opciones corresponde a tu vehículo: HILUX CABINA SIMPLE o HILUX CABINA DOBLE?",
+    "Cuál de las dos cabinas tiene tu Hilux?",
+    "Si, hacemos envios a Salta y a todo el pais.\n\n" + ACLARACION_208,
+])
+def test_una_aclaracion_de_precios_no_es_la_pregunta_de_las_dos_fundas(texto):
+    from agente.f7.salida import sin_pregunta_de_comparacion
+
+    assert sin_pregunta_de_comparacion(texto) == texto
+
+
+@pytest.mark.parametrize("pregunta", [
+    "Cual de las dos opciones se adapta mas a lo que estas buscando?",
+    "¿Cuál de las dos opciones se adapta más a lo que estás buscando?",
+    "cual de las dos opciones se adapta mas a lo que estas buscando",
+])
+def test_la_pregunta_fija_de_las_dos_fundas_se_sigue_sacando(pregunta):
+    from agente.f7.salida import sin_pregunta_de_comparacion
+
+    assert sin_pregunta_de_comparacion(pregunta) == ""
+    assert sin_pregunta_de_comparacion("Dale.\n\n" + pregunta) == "Dale."
+
+
+def test_lo_que_dejo_escrito_una_herramienta_no_pasa_por_los_filtros():
+    # Los filtros del texto final son para lo que escribe el modelo. Aunque uno de ellos borrara
+    # todo, la continuación de la herramienta le llega al cliente como está.
+    from agente.f7.salida import MARCA_MEMORIA, corregir_lo_del_modelo
+
+    borrar_todo = lambda texto: ""  # noqa: E731
+    mayusculas = lambda texto: texto.upper()  # noqa: E731
+    nota = MARCA_MEMORIA + '{"herramienta":"buscar_precio"}'
+
+    assert corregir_lo_del_modelo(ACLARACION_208, [ACLARACION_208], borrar_todo) == ACLARACION_208
+    assert corregir_lo_del_modelo("Dale.\n\n" + ACLARACION_208, [ACLARACION_208], borrar_todo) == ACLARACION_208
+    assert (corregir_lo_del_modelo("Dale.\n\n" + ACLARACION_208, [ACLARACION_208], mayusculas)
+            == "DALE.\n\n" + ACLARACION_208)
+    # La nota interna de cotización que sigue a la continuación tampoco se toca.
+    assert (corregir_lo_del_modelo(ACLARACION_208 + "\n\n" + nota, [ACLARACION_208], borrar_todo)
+            == ACLARACION_208 + "\n\n" + nota)
+    # Sin continuación de herramienta, el filtro corre sobre todo el texto, como siempre.
+    assert corregir_lo_del_modelo("Dale.", [], mayusculas) == "DALE."
+    assert corregir_lo_del_modelo("Dale.", ["", None, "otra cosa"], mayusculas) == "DALE."
+
+
+# -- Prueba 2: la pregunta por el producto, repetida y reformulada ------------------------------
+# La pregunta del paso 1 va una sola vez y tal cual. Si el modelo la repite o la reformula, en su
+# lugar sale la lista de productos que dictó Mateo, también una sola vez.
+
+PREGUNTA_PASO_1 = ("Te gustaría recibir información de algun articulo en especial o quisieras conocer cuales son "
+                   "nuestros productos?")
+LISTA_DE_PRODUCTOS = ("Ofrecemos fundas a medida, fundas tipo tapizado, alfombras y cubrevolantes. "
+                      "¿Te gustaría conocer más en detalle alguno de esos productos?")
+# Lo que escribió el agente en la conversación 14, tal cual.
+REFORMULADAS = [
+    "Te gustaría recibir información de algún artículo en especial (fundas, tipo tapizado, alfombras, cubrevolante) "
+    "o preferís que te muestre todos nuestros productos?",
+    "Me contás qué artículo te interesa? Podés elegir entre fundas a medida, tipo tapizado, alfombras o "
+    "cubrevolante, o si preferís te muestro todos nuestros productos",
+    "Alguno de estos te interesó en particular para avanzar con la cotización para tu Hilux?",
+    "Contame también qué te interesa para tu Jeep Renegade (fundas, tipo tapizado, alfombra o cubrevolante) así "
+    "seguimos con ambas",
+    "Y para tu Jeep Renegade, contame qué artículo te interesa (fundas, tipo tapizado, alfombra o cubrevolante) así "
+    "seguimos también con esa cotización",
+]
+NADA, PREGUNTADA, ENVIADA = {}, {"ya_preguntada": True}, {"ya_preguntada": True, "ya_enviada": True}
+
+
+def _productos(texto, **estado):
+    from agente.f7.salida import pregunta_de_productos_tal_cual
+
+    return pregunta_de_productos_tal_cual(texto, PREGUNTA_PASO_1, LISTA_DE_PRODUCTOS, **estado)
+
+
+@pytest.mark.parametrize("texto", REFORMULADAS + [
+    "¿Qué producto te interesa?", "Tenemos fundas a medida, tipo tapizado, alfombras y cubrevolantes. Cuál te interesa?",
+    "Querés conocer nuestros productos?",
+])
+def test_la_pregunta_por_el_producto_reformulada_sale_con_la_frase_que_toca(texto):
+    assert _productos(texto, **NADA) == PREGUNTA_PASO_1          # todavía no se preguntó: la del guion
+    assert _productos(texto, listar=True) == LISTA_DE_PRODUCTOS   # el cliente pidió que le muestren
+    assert _productos(texto, **PREGUNTADA) == LISTA_DE_PRODUCTOS  # ya se preguntó: la lista
+    assert _productos(texto, **ENVIADA) == ""                     # ya salieron las dos: ninguna
+
+
+def test_las_frases_tal_cual_salen_una_sola_vez_cada_una():
+    assert _productos(PREGUNTA_PASO_1, **NADA) == PREGUNTA_PASO_1
+    assert _productos(PREGUNTA_PASO_1, listar=True) == LISTA_DE_PRODUCTOS
+    assert _productos(PREGUNTA_PASO_1, **PREGUNTADA) == LISTA_DE_PRODUCTOS
+    assert _productos(PREGUNTA_PASO_1, **ENVIADA) == ""
+    # La lista escrita por el modelo se respeta mientras no haya salido.
+    for estado in (NADA, {"listar": True}, PREGUNTADA):
+        assert _productos(LISTA_DE_PRODUCTOS, **estado) == LISTA_DE_PRODUCTOS
+    assert _productos(LISTA_DE_PRODUCTOS, **ENVIADA) == ""
+    # Las dos juntas: queda la lista.
+    assert _productos(PREGUNTA_PASO_1 + "\n\n" + LISTA_DE_PRODUCTOS, **NADA) == LISTA_DE_PRODUCTOS
+    # La lista sin tildes ni signo de apertura también es la lista: sale como la dictó Mateo.
+    sin_tildes = ("Ofrecemos fundas a medida, fundas tipo tapizado, alfombras y cubrevolantes. "
+                  "Te gustaria conocer mas en detalle alguno de esos productos?")
+    assert _productos(sin_tildes, **PREGUNTADA) == LISTA_DE_PRODUCTOS
+
+
+def test_lo_demas_del_texto_queda_como_estaba():
+    envios = "Si, hacemos envios a Salta y a todo el pais."
+    assert _productos(envios + "\n\n" + REFORMULADAS[1], **PREGUNTADA) == envios + "\n\n" + LISTA_DE_PRODUCTOS
+    assert _productos(envios + "\n\n" + REFORMULADAS[1], **ENVIADA) == envios
+    assert _productos(REFORMULADAS[0] + "\n\nCualquier cosa avisame.", **NADA) == (
+        PREGUNTA_PASO_1 + "\n\nCualquier cosa avisame.")
+    # La nota interna de cotización no se toca.
+    from agente.f7.salida import MARCA_MEMORIA
+
+    nota = MARCA_MEMORIA + '{"herramienta":"buscar_precio","items":[{"producto":"fundas"}]}'
+    assert _productos(REFORMULADAS[0] + "\n\n" + nota, **ENVIADA) == nota
+    assert _productos(nota, **ENVIADA) == nota
+
+
+@pytest.mark.parametrize("texto", [
+    MODALIDAD, "Qué modelo de vehículo tenés?", "De qué año es tu vehículo?",
+    "Cual de las dos opciones se adapta mas a lo que estas buscando?",
+    "Quisieras cambiar tu tapizado o protegerlo con unas fundas que se colocan por encima?",
+    "Gracias por tu interes en nuestros productos, actualmente no realizamos trabajos de tapiceria para motos",
+    "Podés ver todos nuestros productos en el catálogo: https://wa.me/c/5491156013327",
+    "Si querés ver todos nuestros productos, te paso el catálogo.",
+    "Las alfombras termoformadas cubren por completo el piso de tu vehículo, evitando derrames o futuros daños",
+    "Trabajamos fundas a medida, tipo tapizado, alfombras termoformadas y cubrevolantes cosidos a mano.",
+    "Querés el total de fundas, alfombra y cubrevolante?",
+    "Cada funda se realiza a medida y por encargo para cada butaca , el material que utilizamos es cuero automotor. "
+    "Podes elegir diseño y color que te guste",
+    "Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: 208 GT o 208?",
+    "El cubrevolante es cosido a mano. Te interesa algún color en particular?",
+    "", None,
+])
+def test_lo_que_no_es_la_pregunta_por_el_producto_no_se_toca(texto):
+    for estado in (NADA, {"listar": True}, PREGUNTADA, ENVIADA):
+        assert _productos(texto, **estado) == texto
+
+
+def test_sin_las_frases_del_guion_no_se_toca_nada():
+    from agente.f7.salida import pregunta_de_productos_tal_cual
+
+    assert pregunta_de_productos_tal_cual(REFORMULADAS[0], None, None, ya_preguntada=True) == REFORMULADAS[0]
+    # Con un guion sin la lista (el original de n8n), la pregunta repetida queda como está.
+    assert pregunta_de_productos_tal_cual(REFORMULADAS[0], PREGUNTA_PASO_1, None, ya_preguntada=True) == REFORMULADAS[0]
+    assert pregunta_de_productos_tal_cual(REFORMULADAS[0], PREGUNTA_PASO_1, None) == PREGUNTA_PASO_1
+
+
+# -- Prueba 2, punto 6: la pregunta de retapizar cuando no corresponde --------------------------
+
+PREGUNTA_PASO_1BIS = "Quisieras cambiar tu tapizado o protegerlo con unas fundas que se colocan por encima?"
+
+
+@pytest.mark.parametrize("texto", [
+    PREGUNTA_PASO_1BIS, "¿Quisieras cambiar tu tapizado o protegerlo con unas fundas que se colocan por encima?",
+    # Lo que escribió el agente en la conversación 14 después de «Por encima».
+    "Para poder avanzar con tu Hilux necesito que me confirmes si querés cambiar el tapizado original o colocar unas "
+    "fundas que se coloquen por encima",
+    "¿Querés retapizar las butacas o preferís unas fundas que van por encima?",
+    "Decime si buscás renovar el tapizado o cubrirlo con fundas.",
+])
+def test_la_pregunta_de_retapizar_se_reconoce_tal_cual_o_reformulada(texto):
+    from agente.f7.salida import sin_pregunta_de_retapizar
+
+    assert sin_pregunta_de_retapizar(texto, PREGUNTA_PASO_1BIS) == ""
+    assert sin_pregunta_de_retapizar("Dale.\n\n" + texto + "\n\nQué modelo de vehículo tenés?", PREGUNTA_PASO_1BIS) == (
+        "Dale.\n\nQué modelo de vehículo tenés?")
+
+
+@pytest.mark.parametrize("texto", [
+    "Pudieras acercarte a nuestro taller para realizar este trabajo? Nuestro taller esta en Av Olivera 1265, CABA.\n"
+    "https://maps.app.goo.gl/Nsyib1THu4WCN2L8A?g_st=ipc",
+    "En ese caso podemos ofrecerte nuestras fundas a medida que se colocan por encima del tapizado original, "
+    "quisieras ver esa opcion?",
+    "El tipo tapizado es una funda completa de cuero automotor, en el diseño original o el que elijas; no retapiza "
+    "la butaca.",
+    "Las fundas no dañan el tapizado original.", MODALIDAD, LISTA_DE_PRODUCTOS,
+    "Cual de las dos opciones se adapta mas a lo que estas buscando?", "", None,
+])
+def test_lo_que_no_es_la_pregunta_de_retapizar_no_se_toca(texto):
+    from agente.f7.salida import sin_pregunta_de_retapizar
+
+    assert sin_pregunta_de_retapizar(texto, PREGUNTA_PASO_1BIS) == texto

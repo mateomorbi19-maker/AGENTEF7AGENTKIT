@@ -1314,3 +1314,145 @@ def test_una_parte_que_no_dejo_nada_no_se_contesta():
     asyncio.run(correr())
 
     assert sueltos == []
+
+
+# -- Saber si una conversación todavía tiene algo por salir -----------------------------
+#
+# Lo usa el agente de F7 (ver web/webhook.py): si la persona sigue escribiendo, la
+# respuesta que ya se pensó quedó vieja. El agente del kit no lo mira.
+
+
+def test_el_buffer_sabe_si_una_conversacion_tiene_algo_juntandose():
+    sueltos = []
+    visto = []
+
+    async def correr():
+        buffer = BufferDeMensajes(0.05, lambda c, t: _anotar(sueltos, c, t))
+        visto.append(buffer.juntando("12"))
+        await buffer.agregar("12", "hola")
+        visto.append(buffer.juntando("12"))
+        visto.append(buffer.juntando("13"))
+        await asyncio.sleep(0.2)
+        visto.append(buffer.juntando("12"))
+
+    asyncio.run(correr())
+
+    assert visto == [False, True, False, False]
+    assert sueltos == [("12", "hola")]
+
+
+def test_una_parte_ya_leida_que_no_dejo_texto_no_cuenta():
+    """Una foto sin texto no se va a contestar: no es «algo nuevo» de esa persona."""
+    visto = []
+
+    async def correr():
+        buffer = BufferDeMensajes(30, lambda c, t: _anotar([], c, t))
+        foto = asyncio.get_running_loop().create_future()
+        await buffer.agregar("12", foto)
+        visto.append(buffer.juntando("12"))  # todavía se está leyendo: puede traer texto
+        foto.set_result("")
+        visto.append(buffer.juntando("12"))
+        buffer.descartar("12")
+
+    asyncio.run(correr())
+
+    assert visto == [True, False]
+
+
+def test_mientras_una_parte_se_lee_la_rafaga_todavia_no_salio():
+    """El reloj ya la soltó, pero el audio se sigue transcribiendo: no está entregada."""
+    sueltos = []
+    visto = []
+
+    async def correr():
+        buffer = BufferDeMensajes(0.05, lambda c, t: _anotar(sueltos, c, t))
+        audio = asyncio.get_running_loop().create_future()
+        await buffer.agregar("12", audio)
+        await asyncio.sleep(0.2)
+        visto.append((buffer.juntando("12"), list(sueltos)))
+        audio.set_result("quiero fundas")
+        await asyncio.sleep(0.05)
+        visto.append((buffer.juntando("12"), list(sueltos)))
+
+    asyncio.run(correr())
+
+    assert visto == [(True, []), (False, [("12", "quiero fundas")])]
+
+
+def test_esperar_a_que_salga_vuelve_con_la_rafaga_ya_entregada():
+    sueltos = []
+    visto = []
+
+    async def correr():
+        buffer = BufferDeMensajes(0.1, lambda c, t: _anotar(sueltos, c, t))
+        await buffer.esperar_a_que_salga("12")  # sin nada juntándose, no espera
+        visto.append(list(sueltos))
+        await buffer.agregar("12", "hola")
+        await buffer.esperar_a_que_salga("12")
+        visto.append(list(sueltos))
+
+    asyncio.run(correr())
+
+    assert visto == [[], [("12", "hola")]]
+
+
+def test_esperar_a_que_salga_no_se_queda_si_lo_juntado_se_descarta():
+    async def correr():
+        buffer = BufferDeMensajes(30, lambda c, t: _anotar([], c, t))
+        await buffer.agregar("12", "hola")
+        espera = asyncio.create_task(buffer.esperar_a_que_salga("12"))
+        await asyncio.sleep(0.05)
+        assert not espera.done()
+        buffer.descartar("12")
+        await asyncio.wait_for(espera, 1)
+
+    asyncio.run(correr())
+
+
+def test_esperar_a_que_salga_tiene_tope():
+    """Un audio que no termina nunca de leerse no puede dejar a nadie esperando para siempre."""
+    visto = []
+
+    async def correr():
+        buffer = BufferDeMensajes(0.02, lambda c, t: _anotar([], c, t))
+        audio = asyncio.get_running_loop().create_future()
+        await buffer.agregar("12", audio)
+        await asyncio.wait_for(buffer.esperar_a_que_salga("12", tope=0.15), 1)
+        visto.append(buffer.juntando("12"))
+        audio.set_result("")
+
+    asyncio.run(correr())
+
+    assert visto == [True], "volvió por el tope, no porque hubiera salido"
+
+
+def test_con_el_agente_del_kit_cada_lote_sigue_teniendo_su_respuesta():
+    """Juntar lo que espera y descartar la respuesta vieja es solo del agente de F7."""
+    import threading
+    import time
+
+    from test_agente import agente_falso
+
+    canal = ChatwootFalso()
+    agente = agente_falso(["primera", "segunda"])
+    pensando, seguir = threading.Event(), threading.Event()
+    responder = agente.responder
+
+    def lento(texto, conversacion):
+        pensando.set()
+        seguir.wait(5)
+        return responder(texto, conversacion)
+
+    agente.responder = lento
+
+    with cliente(canal, agente, buffer_segundos=0.05) as web:
+        web.post(f"/chatwoot/{TOKEN}", json=evento("hola", conversacion=55, id_mensaje=1))
+        assert pensando.wait(5)
+        # Escribe de nuevo mientras el agente piensa: su respuesta sale igual, y este
+        # mensaje tiene la suya.
+        web.post(f"/chatwoot/{TOKEN}", json=evento("una consulta", conversacion=55, id_mensaje=2))
+        time.sleep(0.2)
+        seguir.set()
+        assert esperar(lambda: canal.envios() == ["primera", "segunda"])
+
+    assert canal.envios() == ["primera", "segunda"]

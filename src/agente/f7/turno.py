@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from .herramientas import crear_herramientas
 from .multimedia import herramienta as multimedia
 from .local import ContextoTurno, Globo, SesionLocal
 from .modalidad import preparar_estado
-from .partir import partir_respuesta_f7
+from .partir import partir_respuesta_f7, separar_frases
 from .precios import herramienta as precios
 from .prompt import (
     RUTA_PROMPT,
@@ -41,8 +42,12 @@ from .prompt import (
     frases_de_ubicacion_y_horario,
     frases_del_guion,
     fecha_buenos_aires,
+    elige_tipo_tapizado,
+    frases_paso_1,
     frases_paso_1bis,
     leer_bloques,
+    nombra_producto,
+    pide_ver_productos,
     leer_metadatos_catalogo,
     interesa_comparar,
     nombra_fundas,
@@ -53,8 +58,11 @@ from .salida import (
     MOTIVO_DERIVACION_CONTROL,
     controlar_salida_comercial,
     corregir_frases,
+    corregir_lo_del_modelo,
     frases_tal_cual,
+    pregunta_de_productos_tal_cual,
     reparar_memoria_comercial,
+    sin_pregunta_de_retapizar,
     requiere_revision_comercial,
     salida_comercial_confirmada,
     sin_afirmar_disponibilidad,
@@ -83,6 +91,10 @@ PRESENTACION_FUNDAS = ("Cada funda se realiza a medida y por encargo para cada b
                        "utilizamos es cuero automotor. Podes elegir diseño y color que te guste")
 VIDEO_PRESENTACION_FUNDAS = "MP02"
 VIDEO_COMPARATIVO = "MP01"
+VIDEO_TIPO_TAPIZADO = "TT01"
+# Repetición de la conversación 14 (25/11): el mismo mensaje no sale dos veces en este lapso.
+REPETICION_SEGUNDOS = 90
+LOS_CUATRO_PRODUCTOS = ("fundas", "tipo tapizado", "alfombra", "cubrevolante")
 # Campaña de multimedia del 21/11. Paso 4 del guion: con el producto y la modalidad claros y sin
 # material previo, primero se muestra el producto y después se cotiza. Las fundas a medida ya
 # tienen su presentación con video; estos son los otros productos con material.
@@ -356,6 +368,43 @@ class AgenteF7:
             rol == "ai" and "tapizado" in t.lower() for rol, t in self.memoria)
         estado["fundas_son_a_medida"] = not comparacion_permitida and nombra_fundas(del_cliente)
         detalle["comparacion_permitida"] = comparacion_permitida
+        # Conversación 14 de Chatwoot (24/11).
+        dicho = [_plano(t) for rol, t in self.memoria if rol == "ai"]
+        # - El tipo tapizado que el agente ya ofreció y el cliente elige («fundas tipo tapizado», «la
+        #   segunda», «las completas») no lleva la pregunta de retapizar.
+        ofrecido = any("tipo tapizado" in d for d in dicho) or any(
+            r.get("asset_id") in (VIDEO_COMPARATIVO, VIDEO_TIPO_TAPIZADO) and r.get("aceptado")
+            for r in sesion.multimedia_registrada)
+        elegido = ofrecido and elige_tipo_tapizado(texto, self._las_dos_recien_ofrecidas(sesion, dicho))
+        estado["tipo_tapizado_elegido"] = detalle["tipo_tapizado_elegido"] = elegido
+        if elegido:
+            estado["pregunta_tapizado_pendiente"] = detalle["pregunta_tapizado_pendiente"] = False
+            estado["fundas_son_a_medida"] = False
+        del_paso_1bis = frases_paso_1bis(bloques)
+        pregunta_1bis = del_paso_1bis[0] if del_paso_1bis else None
+        ya_la_hizo = bool(pregunta_1bis) and any(_plano(pregunta_1bis)[:40] in d for d in dicho)
+        # La pregunta de retapizar corresponde una sola vez, a quien nombró tapizar o tapizado.
+        corresponde_retapizar = not ya_la_hizo and not elegido and any(nombra_tapizado(t) for t in del_cliente)
+        # - La lista de productos: la pregunta del paso 1 y la lista van una sola vez cada una.
+        del_paso_1 = frases_paso_1(bloques)
+        pregunta_1 = del_paso_1[0] if del_paso_1 else None
+        lista = del_paso_1[1] if len(del_paso_1) > 1 else None
+        ya_preguntada = bool(pregunta_1) and any(_plano(pregunta_1) in d for d in dicho)
+        ya_enviada = bool(lista) and any(_plano(lista) in d for d in dicho)
+        de_la_lista = None
+        if lista and not nombra_producto(del_cliente):
+            respondiendo = bool(pregunta_1) and bool(dicho) and _plano(pregunta_1) in dicho[-1]
+            if ya_enviada:
+                de_la_lista = "ya_enviada"
+            elif pide_ver_productos(texto, respondiendo_la_pregunta=respondiendo):
+                de_la_lista = "listar"
+            elif ya_preguntada:
+                de_la_lista = "ya_preguntada"
+        if (de_la_lista is None and pregunta_1 and not ya_preguntada and not nombra_producto(del_cliente)
+                and clasificar_fase(texto) == "cotizacion"):
+            # Pide precio sin haber nombrado ningún producto: toca la pregunta del paso 1.
+            de_la_lista = "preguntar"
+        estado["lista_de_productos"] = detalle["lista_de_productos"] = de_la_lista
         armado = ensamblar_prompt(
             estado, bloques, fecha_buenos_aires(), leer_metadatos_catalogo()
         )
@@ -479,15 +528,46 @@ class AgenteF7:
                 escrito = sin_afirmar_disponibilidad(escrito)
             if not comparacion_permitida:
                 escrito = sin_pregunta_de_comparacion(escrito)
-            return una_sola_pregunta(escrito)
+            # Conversación 14 (24/11): la pregunta por el producto sale tal cual y una sola vez (después,
+            # la lista de productos), y la de retapizar no sale cuando no corresponde.
+            antes = escrito
+            escrito = pregunta_de_productos_tal_cual(
+                escrito, pregunta_1, lista, listar=de_la_lista == "listar",
+                ya_preguntada=ya_preguntada, ya_enviada=ya_enviada)
+            if ya_enviada and escrito != antes and "producto" not in sacadas:
+                sacadas.append("producto")
+            if not corresponde_retapizar:
+                antes = escrito
+                escrito = sin_pregunta_de_retapizar(escrito, pregunta_1bis)
+                if escrito != antes and "retapizar" not in sacadas:
+                    sacadas.append("retapizar")
+            escrito = una_sola_pregunta(escrito)
+            return forzada or escrito
 
+        sacadas: list[str] = []
+        # Repetición de la conversación 14 (25/11): cuando el código sabe qué frase toca (pide precio
+        # sin nombrar un producto, o pide que le muestren), sale esa frase escriba lo que escriba el modelo.
+        forzada = None
+        if not pasos and detalle["derivacion_automatica"] is None:
+            forzada = pregunta_1 if de_la_lista == "preguntar" else lista if de_la_lista == "listar" else None
+
+        # Conversación 14 (24/11): los filtros corren sobre lo que escribió el modelo. Lo que dejó
+        # dicho una herramienta (la aclaración de precios, el texto del pase) sale como está.
+        de_herramientas = [
+            (obs or {}).get("continuacion_obligatoria")
+            for obs in [*(p.get("observation") for p in pasos), dato] if isinstance(obs, dict)
+        ]
         corregida = {
-            campo: corregir(final[campo])
+            campo: corregir_lo_del_modelo(final[campo], de_herramientas, corregir)
             for campo in ("output", "memoria_output")
             if isinstance(final.get(campo), str)
         }
         detalle["control"]["frases_corregidas"] = any(corregida[c] != final[c] for c in corregida)
+        if sacadas:
+            detalle["preguntas_sacadas"] = sacadas
         final = {**final, **corregida}
+        if forzada and not (final.get("output") or "").strip():
+            final = {**final, "output": forzada, "memoria_output": forzada}
         detalle["control"]["final"] = {
             "output": final.get("output"),
             "motivo": (final.get("control_salida") or {}).get("motivo"),
@@ -513,7 +593,32 @@ class AgenteF7:
             detalle["nota"] = "El bot quedó pausado: la conversación pasó a Candela (etiqueta «humano»)."
         else:
             self._material_antes_de_cotizar(contexto, pasos, detalle, raw)
-            partes = partir_respuesta_f7(salida_final)
+            # Repetición de la conversación 14 (25/11): después de la lista de productos dijo «sí, por
+            # favor» sin elegir y el modelo volvió a preguntar. Ahí se le muestran los cuatro.
+            if (de_la_lista == "ya_enviada" and not pasos and detalle["derivacion_automatica"] is None
+                    and pide_ver_productos(texto, respondiendo_la_pregunta=True)):
+                todos = multimedia.ejecutar(
+                    [{"producto": p, "contenido": "presentacion"} for p in LOS_CUATRO_PRODUCTOS], contexto)
+                detalle["material_de_todos"] = {"estado": todos.get("estado")}
+                if any(g.tipo == "multimedia" for g in sesion.salientes):
+                    salida_final = ""
+                    self.memoria[-1] = ("ai", "")
+                    detalle.pop("preguntas_sacadas", None)
+            # El mismo mensaje no sale dos veces seguidas: el cliente escribió de a mensajes cortos y
+            # recibió la pregunta de envío o taller dos veces en diez segundos.
+            ultimo = sesion.registro("turno").get("ultimo") or {}
+            llano = _plano(salida_final)
+            if (llano and ultimo.get("texto") == llano and ultimo.get("epoca") == sesion.epoca
+                    and time.time() - (ultimo.get("t") or 0) < REPETICION_SEGUNDOS
+                    and not any(g.tipo != "saludo" for g in sesion.salientes)):
+                detalle["repetido"] = True
+                salida_final = ""
+            elif llano:
+                sesion.registro("turno")["ultimo"] = {"texto": llano, "epoca": sesion.epoca, "t": time.time()}
+            # Conversación 14 (24/11): la dirección, el horario y el link van cada uno en su mensaje,
+            # aunque el modelo los escriba en renglones seguidos.
+            fijas = [frase for _, frase in frases_de_ubicacion_y_horario(bloques)]
+            partes = partir_respuesta_f7(separar_frases(salida_final, fijas))
             # La presentación de fundas va una sola vez y siempre junto a su video.
             ya_presentado = any(_presenta_fundas(t) for rol, t in self.memoria[:-2] if rol == "ai")
             video_en_turno = any(g.tipo == "multimedia" and g.datos.get("asset_id") == VIDEO_PRESENTACION_FUNDAS
@@ -539,8 +644,11 @@ class AgenteF7:
             # se le vuelve a mandar.
             if not any(g.tipo != "saludo" for g in sesion.salientes) and precios.reenviar_repetida(contexto):
                 detalle["cotizacion_reenviada"] = True
-            if (not any(g.tipo != "saludo" for g in sesion.salientes)
-                    and ("?" in texto or _RX_PREGUNTA_DEL_CLIENTE.search(_plano(texto)))
+            if (not any(g.tipo != "saludo" for g in sesion.salientes) and not detalle.get("repetido")
+                    and ("?" in texto or _RX_PREGUNTA_DEL_CLIENTE.search(_plano(texto))
+                         # Conversación 14 (24/11): se sacó una pregunta repetida y no quedó nada para
+                         # decirle: el cliente tampoco queda sin respuesta.
+                         or detalle.get("preguntas_sacadas"))
                     and contexto.segundos() <= TOPE_DERIVACION_SEGUNDOS):
                 # Prueba del 21/11 (R16): preguntó cuánto le quedaba con el descuento y no recibió nada.
                 # Una pregunta no puede quedar sin ninguna respuesta: pasa a Candela.
@@ -623,6 +731,18 @@ class AgenteF7:
         sesion.salientes[donde:donde] = nuevos
         if faltan:
             detalle["material_automatico"] = {"productos": faltan, "estado": dato.get("estado")}
+
+    def _las_dos_recien_ofrecidas(self, sesion, dicho: list[str]) -> bool:
+        """¿Lo último que se le ofreció al cliente fueron las dos fundas? Ahí «la segunda» es tipo tapizado.
+
+        Vale si el último material mandado incluye el video comparativo, o si lo último que dijo el
+        agente nombra las dos (la lista de productos, la pregunta de cuál de las dos).
+        """
+        filas = [r for r in sesion.multimedia_registrada if r.get("aceptado")]
+        if filas:
+            ultimo = max(r.get("lote") or 0 for r in filas)
+            return any(r.get("asset_id") == VIDEO_COMPARATIVO and (r.get("lote") or 0) == ultimo for r in filas)
+        return bool(dicho) and "tipo tapizado" in dicho[-1] and "fundas a medida" in dicho[-1]
 
     def _tapizado_pendiente(self, texto: str, bloques: dict, sesion=None) -> bool:
         """¿El lote nombra tapizar o tapizado y todavía no se hizo ninguna frase del paso 1 bis?

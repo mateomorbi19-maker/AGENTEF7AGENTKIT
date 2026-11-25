@@ -46,6 +46,9 @@ registro = logging.getLogger("agente.buffer")
 # largo, una foto con el proveedor lento). Pasado eso, la ráfaga sale sin ella.
 ESPERA_DE_UNA_PARTE = 120
 
+# Cada cuánto se vuelve a mirar, en `esperar_a_que_salga`, si la ráfaga ya salió.
+PASO_DE_ESPERA = 0.05
+
 Parte = Union[str, "asyncio.Future[str]"]
 
 
@@ -58,6 +61,17 @@ async def _texto_de(parte: Parte) -> str:
     except Exception as e:
         registro.error("una parte de la ráfaga no se pudo leer: %s", e)
         return ""
+
+
+def _puede_traer_texto(parte: Parte) -> bool:
+    """Si de esa parte puede salir algo para contestar. Una que se sigue leyendo, sí."""
+    if isinstance(parte, str):
+        return bool(parte)
+    if not parte.done():
+        return True
+    if parte.cancelled() or parte.exception() is not None:
+        return False
+    return bool(parte.result())
 
 
 class BufferDeMensajes:
@@ -84,6 +98,9 @@ class BufferDeMensajes:
         self._pendientes: dict[str, list[Parte]] = {}
         self._relojes: dict[str, asyncio.Task] = {}
         self._arrancó_en: dict[str, float] = {}
+        # Las ráfagas que el reloj ya soltó pero todavía no se entregaron: falta
+        # que termine de leerse alguna parte (un audio que se transcribe).
+        self._saliendo: dict[str, set[object]] = {}
 
     async def agregar(self, conversacion: str, texto: Parte) -> None:
         """Suma un mensaje a la ráfaga de esa conversación.
@@ -126,9 +143,20 @@ class BufferDeMensajes:
 
         self._relojes.pop(conversacion, None)
         self._arrancó_en.pop(conversacion, None)
+        # Mientras se termina de leer, la ráfaga ya no está juntándose y todavía
+        # no se entregó: queda anotada para que `juntando` la siga contando.
+        esta = object()
+        self._saliendo.setdefault(conversacion, set()).add(esta)
         partes = self._pendientes.pop(conversacion, [])
 
-        texto = await _juntar(partes)
+        try:
+            texto = await _juntar(partes)
+        finally:
+            saliendo = self._saliendo.get(conversacion)
+            if saliendo is not None:
+                saliendo.discard(esta)
+                if not saliendo:
+                    del self._saliendo[conversacion]
         if not texto:
             return
 
@@ -137,6 +165,34 @@ class BufferDeMensajes:
     def pendientes(self, conversacion: str) -> int:
         """Cuántos mensajes hay esperando. Lo usan los tests y el /salud."""
         return len(self._pendientes.get(conversacion, []))
+
+    def juntando(self, conversacion: str) -> bool:
+        """Si esa conversación tiene algo que todavía no se entregó.
+
+        Cuenta lo que se está juntando y la ráfaga que ya salió del reloj pero
+        espera a que termine de leerse una parte. No cuenta una parte ya leída
+        que no dejó texto (una foto sin nada escrito, para el agente de F7): de
+        ahí no va a salir nada para contestar.
+
+        Lo usa el agente de F7: si la persona sigue escribiendo, la respuesta
+        que ya se pensó quedó vieja.
+        """
+        if self._saliendo.get(conversacion):
+            return True
+        return any(_puede_traer_texto(p) for p in self._pendientes.get(conversacion, []))
+
+    async def esperar_a_que_salga(self, conversacion: str, tope: float | None = None) -> None:
+        """Espera a que se entregue lo que esa conversación tiene juntándose.
+
+        Sin nada juntándose vuelve en el momento, y también si lo juntado se
+        descarta. No espera más que `tope` segundos (sin poner: lo máximo que
+        dura una ráfaga): a alguien que no para de escribir no se lo espera
+        para siempre.
+        """
+        bucle = asyncio.get_running_loop()
+        limite = bucle.time() + (self.tope if tope is None else float(tope))
+        while self.juntando(conversacion) and bucle.time() < limite:
+            await asyncio.sleep(PASO_DE_ESPERA)
 
     def descartar(self, conversacion: str) -> int:
         """Tira lo que esa conversación tenía juntado, sin contestarlo. Devuelve cuántos eran.
@@ -148,6 +204,10 @@ class BufferDeMensajes:
         if reloj is not None:
             reloj.cancel()
         self._arrancó_en.pop(conversacion, None)
+        # Una ráfaga que el reloj ya había soltado sale igual cuando termine de
+        # leerse (como hasta ahora), pero ya no se la espera: `juntando` deja de
+        # contarla, así el «borrar» no queda detrás de un audio que se transcribe.
+        self._saliendo.pop(conversacion, None)
         return len(self._pendientes.pop(conversacion, []))
 
     async def vaciar(self) -> None:

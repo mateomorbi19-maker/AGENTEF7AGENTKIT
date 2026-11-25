@@ -887,12 +887,132 @@ _PREGUNTA_MODALIDAD_PLANA = "quisieras la opcion de envio o colocarlo en nuestro
 
 # Cambio de guion del 21/11 (Mateo): «Cual de las dos opciones se adapta mas…» va solo con el video
 # comparativo. Si el cliente pidió fundas sin más, esa pregunta no sale.
-_RE_PREGUNTA_DE_COMPARACION = re.compile(r"\bcual de (?:las|estas|esas) (?:dos|opciones)\b", _A)
+# Conversación 14 (24/11): se saca solo esa pregunta fija (con o sin tildes y signos). Antes
+# alcanzaba con «cuál de estas opciones» y se borraba la aclaración de buscar_precio («Para fundas,
+# ¿cuál de estas opciones corresponde a tu vehículo: 208 GT o 208?»): el cliente quedó sin respuesta.
+_PREGUNTA_DE_COMPARACION_PLANA = "cual de las dos opciones se adapta mas a lo que estas buscando"
 
 
 def sin_pregunta_de_comparacion(texto: str) -> str:
-    """Saca la pregunta de elegir entre las dos fundas."""
-    return _sin_oraciones(texto, lambda oracion, _i, _todas: bool(_RE_PREGUNTA_DE_COMPARACION.search(_plano(oracion))))
+    """Saca la pregunta fija de elegir entre las dos fundas. Ninguna otra."""
+    return _sin_oraciones(texto, lambda oracion, _i, _todas: _PREGUNTA_DE_COMPARACION_PLANA in _plano(oracion))
+
+
+def corregir_lo_del_modelo(texto: str, de_herramientas, corregir) -> str:
+    """Aplica `corregir` solo a lo que escribió el modelo.
+
+    Conversación 14 (24/11). `de_herramientas` son las continuaciones que dejaron las herramientas
+    en el turno (la aclaración de precios, el texto del pase). Desde la primera que aparece en el
+    texto en adelante, todo queda como está: los filtros del texto final pueden borrar oraciones
+    del modelo, nunca lo que una herramienta le dejó dicho al cliente.
+    """
+    if not isinstance(texto, str) or not texto:
+        return texto
+    cortes = [texto.find(c) for c in de_herramientas or () if isinstance(c, str) and c.strip() and c in texto]
+    if not cortes:
+        return corregir(texto)
+    corte = min(cortes)
+    propio = corregir(texto[:corte].rstrip()) if texto[:corte].strip() else ""
+    propio = propio.rstrip() if isinstance(propio, str) else ""
+    return (propio + "\n\n" if propio else "") + texto[corte:]
+
+
+# -- Conversación 14 de Chatwoot (24/11): preguntas que el agente repitió o hizo de más ---------
+# La pregunta por el producto (paso 1) va una sola vez y tal cual; si hay que volver a preguntar,
+# sale la lista de productos que dictó Mateo, también una sola vez. Y la pregunta de retapizar
+# (paso 1 bis) no sale cuando el código sabe que no corresponde.
+_RE_PIDE_RESPUESTA = re.compile(r"\b(?:contame|contanos|decime|decinos|me contas|avisame|indicame)\b", _A)
+_RE_PREGUNTA_PRODUCTO = re.compile(
+    r"\b(?:que|cual|cuales|algun|alguno) (?:otro )?(?:articulo|producto)s?\b"
+    r"|\bconocer (?:cuales son )?(?:todos )?nuestros productos\b"
+    r"|\bque te interesa\b|\bcual(?:es)? te interesa\w*\b"
+    r"|\bcual(?:es)? de (?:los|las|estos|esos|nuestros) (?:productos|articulos)\b|\bu otro (?:producto|articulo)\b"
+    r"|\balgun[oa]? de (?:estos|esos|ellos)\b.*\binteres",
+    _A,
+)
+_RE_PRODUCTOS_NOMBRADOS = tuple(re.compile(p, _A) for p in (
+    r"\bfundas?\b", r"\btapizados?\b", r"\balfombras?\b", r"\bcubre ?volantes?\b"))
+_RE_PREGUNTA_DE_RETAPIZAR = re.compile(
+    r"\b(?:cambi\w+|renov\w+|retapiz\w+|tapizar\w*)\b.*\bo\b.*\b(?:fundas?|cubrir\w*|proteger\w*)\b", _A)
+
+
+def _reemplazar_oraciones(texto: str, elegir):
+    """Aplica `elegir(piezas)` a las oraciones del texto (sin tocar la nota interna de cotización).
+
+    `elegir` devuelve None si no hay nada que cambiar, o (índices a sacar, texto que va en el lugar
+    de la primera). Devuelve el texto nuevo.
+    """
+    corte = texto.find(MARCA_MEMORIA)
+    cuerpo, resto = (texto, "") if corte < 0 else (texto[:corte], texto[corte:])
+    tramos = _tramos(cuerpo)
+    piezas = [cuerpo[a:b] for a, b in tramos]
+    decision = elegir(piezas) if piezas else None
+    if not decision:
+        return texto
+    fuera, destino = decision
+    for i in fuera:
+        piezas[i] = None
+    piezas[fuera[0]] = destino or None
+    if not any(piezas):
+        nuevo = ""
+    else:
+        separadores = [cuerpo[tramos[k][1]:tramos[k + 1][0]] for k in range(len(tramos) - 1)]
+        nuevo = cuerpo[:tramos[0][0]] + _unir(piezas, separadores) + cuerpo[tramos[-1][1]:]
+    return nuevo + (("\n\n" if nuevo and not nuevo.endswith("\n") else "") + resto if resto else "")
+
+
+def pregunta_de_productos_tal_cual(texto, pregunta, lista, listar=False, ya_preguntada=False, ya_enviada=False):
+    """La pregunta por el producto sale como la del guion, o como la lista de productos, una vez cada una.
+
+    `pregunta` y `lista` son las dos frases del paso 1. Si el modelo pregunta qué producto busca
+    (tal cual, reformulado o con los productos adentro): sin nada dicho todavía sale `pregunta`;
+    si el cliente pidió que le muestren (`listar`) o ya se le preguntó, sale `lista`; si la lista
+    ya salió, no sale ninguna. Lo demás del texto queda como estaba.
+    """
+    if not isinstance(texto, str) or not texto or not pregunta:
+        return texto
+    llana_pregunta = _plano(pregunta)
+    llanas_lista = [_plano(lista[a:b]) for a, b in _tramos(lista)] if lista else []
+
+    def elegir(piezas):
+        llanas = [_plano(p) for p in piezas]
+        es_lista = [bool(llanas_lista) and ll in llanas_lista for ll in llanas]
+        es_pregunta = [
+            not es_lista[i] and (ll == llana_pregunta or (
+                ("?" in piezas[i] or bool(_RE_PIDE_RESPUESTA.search(ll))) and bool(_RE_PREGUNTA_PRODUCTO.search(ll))))
+            for i, ll in enumerate(llanas)
+        ]
+        if not any(es_lista) and not any(es_pregunta):
+            return None
+        if any(es_lista):
+            destino = "" if ya_enviada else lista
+        elif ya_enviada:
+            destino = ""
+        elif listar or ya_preguntada:
+            if not lista:
+                return None
+            destino = lista
+        else:
+            destino = pregunta
+        # La oración que enumera los productos al lado de la pregunta se va con ella.
+        enumera = [sum(1 for rx in _RE_PRODUCTOS_NOMBRADOS if rx.search(ll)) >= 3 for ll in llanas]
+        fuera = [i for i in range(len(piezas)) if es_lista[i] or es_pregunta[i] or (enumera[i] and any(es_pregunta))]
+        return fuera, destino
+
+    return _reemplazar_oraciones(texto, elegir)
+
+
+def sin_pregunta_de_retapizar(texto, pregunta):
+    """Saca la pregunta del paso 1 bis («cambiar tu tapizado o protegerlo con fundas»), tal cual o reformulada."""
+    if not isinstance(texto, str) or not texto or not pregunta:
+        return texto
+    marca = _plano(pregunta)[:40]
+
+    def sobra(oracion, _i, _todas) -> bool:
+        llano = _plano(oracion)
+        return bool(marca and marca in llano) or bool(_RE_PREGUNTA_DE_RETAPIZAR.search(llano))
+
+    return _sin_oraciones(texto, sobra)
 
 
 def una_sola_pregunta(texto: str) -> str:

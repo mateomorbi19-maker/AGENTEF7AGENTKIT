@@ -20,6 +20,11 @@ ahora recuerda la conversación desde el último «borrar»:
   (`envio.estado` omitido, motivo cotizacion_ya_enviada).
 Lo primero y lo segundo están en `sesion.registro('precios_aclaraciones')`; lo
 tercero sale del registro 'precios' de siempre.
+
+Pedido de Mateo del 24/11/2026 (conversación 14): la cotización puede tener más
+de un mensaje (`mensajes_cotizacion`, un vehículo por mensaje con el texto fijo
+de envío). Sale un globo «cotizacion» por cada uno y, si hay que reenviarla,
+vuelven a salir todos.
 """
 
 from __future__ import annotations
@@ -206,6 +211,21 @@ def _vigente(contexto: ContextoTurno, solicitud_id: str) -> bool:
     if len(partes) != 5 or not _RX_MESSAGE_ID.search(partes[3]):
         return False
     return int(partes[3]) > int(contexto.sesion.epoca or 0)
+
+
+def _mensajes_de(resultado) -> list[str]:
+    """Los mensajes de una cotización, uno por globo.
+
+    Las cotizaciones guardadas antes del 24/11 no traen `mensajes_cotizacion`: son un solo
+    mensaje, el de `mensaje_cotizacion`.
+    """
+    if not isinstance(resultado, dict):
+        return []
+    varios = resultado.get("mensajes_cotizacion")
+    if isinstance(varios, list) and varios and all(isinstance(t, str) and t for t in varios):
+        return list(varios)
+    unico = resultado.get("mensaje_cotizacion")
+    return [unico] if isinstance(unico, str) and unico else []
 
 
 def _ultima_aceptada(sesion, solicitud_id: str) -> dict | None:
@@ -435,14 +455,21 @@ def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None 
                                "chatwoot_message_id": repetida.get("chatwoot_message_id")})
 
     # «Enviar cotizacion Chatwoot» + «Evaluar envio» (PR9): un solo intento.
+    # Pedido de Mateo del 24/11: la cotización puede tener más de un mensaje (un vehículo por
+    # mensaje con el texto fijo de envío). Sale un globo por cada uno, en orden; el id que queda
+    # anotado es el del primero. Si uno no sale, el envío queda sin confirmar.
     try:
-        globo = sesion.mandar("cotizacion", mensaje)
-        message_id = globo.chatwoot_message_id
-        if es_entero_seguro(message_id) and message_id > 0 and globo.texto == mensaje:
-            envio = {"estado": "aceptado", "motivo": None, "chatwoot_message_id": message_id}
-        else:
-            envio = {"estado": "desconocido", "motivo": "respuesta_no_coincide", "chatwoot_message_id": None}
+        envio = None
+        for texto in _mensajes_de(res):
+            globo = sesion.mandar("cotizacion", texto)
+            message_id = globo.chatwoot_message_id
+            if not (es_entero_seguro(message_id) and message_id > 0 and globo.texto == texto):
+                envio = {"estado": "desconocido", "motivo": "respuesta_no_coincide", "chatwoot_message_id": None}
+                break
+            envio = envio or {"estado": "aceptado", "motivo": None, "chatwoot_message_id": message_id}
     except Exception:
+        envio = None
+    if envio is None:
         envio = {"estado": "desconocido", "motivo": "envio_no_confirmado", "chatwoot_message_id": None}
 
     # «Registrar resultado» + «Devolver envio» (PR10).
@@ -462,12 +489,13 @@ def reenviar_repetida(contexto: ContextoTurno) -> bool:
     if (not isinstance(fila, dict) or fila.get("estado") != "omitido"
             or fila.get("motivo") != "cotizacion_ya_enviada"):
         return False
-    mensaje = (fila.get("resultado") or {}).get("mensaje_cotizacion")
-    if not isinstance(mensaje, str) or not mensaje:
+    textos = _mensajes_de(fila.get("resultado"))
+    if not textos:
         return False
     if not _evaluar_conversacion(sesion.etiquetas)["permitido"] or not _vigente(contexto, solicitud_id):
         return False
-    globo = sesion.mandar("cotizacion", mensaje)
-    fila.update({"estado": "aceptado", "chatwoot_message_id": globo.chatwoot_message_id,
+    # Pedido de Mateo del 24/11: si la cotización tenía varios mensajes, vuelven a salir todos.
+    globos = [sesion.mandar("cotizacion", texto) for texto in textos]
+    fila.update({"estado": "aceptado", "chatwoot_message_id": globos[0].chatwoot_message_id,
                  "motivo": "reenviada_a_pedido"})
     return True

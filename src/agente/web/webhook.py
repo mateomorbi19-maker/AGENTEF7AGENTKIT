@@ -37,6 +37,7 @@ persona (la etiqueta) y te llega un mail con el error (avisos.py).
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import re
@@ -80,6 +81,19 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 # Los puntitos de WhatsApp duran 25 segundos: en una espera larga se renuevan.
 RENOVAR_ESCRIBIENDO = 20
+
+# (F7) Si la persona escribe algo más mientras el agente piensa, la respuesta
+# que quedó vieja no sale: se piensa de nuevo con todo junto. Como mucho esta
+# cantidad de veces seguidas; después se manda igual, para que alguien que no
+# para de escribir no se quede sin respuesta.
+DESCARTES_SEGUIDOS = 2
+
+# (F7) Lo que el turno espera, desde su hilo, a que el servidor le diga si
+# llegó algo nuevo. Pasado eso, la respuesta sale.
+ESPERA_DE_UN_VISTAZO = 5
+
+# (F7) Al apagar, lo que se espera a que se conteste lo que esperaba su turno.
+ESPERA_AL_APAGAR = 120
 
 MAIL_DE_ERROR = """El agente no pudo responder en una conversación.
 
@@ -269,6 +283,15 @@ def crear_app(
     # la frena la etiqueta.
     revisadas: set[str] = set()
 
+    # (F7) Los lotes de cada conversación que ya salieron de la ráfaga y esperan
+    # su turno, en orden de llegada: (texto, los «borrar» que llevaba la
+    # conversación cuando salió). El turno que arranca se los lleva todos.
+    en_espera: dict[str, list[tuple[str, int]]] = {}
+
+    # (F7) Al apagar ya no se descarta ninguna respuesta por vieja: no hay
+    # tiempo de pensarla de nuevo.
+    apagando = False
+
     def en_segundo_plano(corrutina) -> asyncio.Task:
         tarea = asyncio.create_task(corrutina)
         en_curso.add(tarea)
@@ -316,16 +339,24 @@ def crear_app(
         registro.info("[%s] no contesto: mientras esperaba, %s", conversacion, motivo)
         return True
 
-    async def responder_f7(conversacion: str, texto: str, corte: int, borrar: bool) -> None:
+    async def responder_f7(
+        conversacion: str, texto: str, corte: int, borrar: bool, llego_algo=None
+    ) -> bool:
         """El turno de F7: carga la conversación, piensa, guarda y manda por Chatwoot.
 
         Todo eso bloquea (la base, el modelo, Chatwoot), así que va a un hilo
         aparte. Si el turno falla, no salió nada; si lo que falla es mandar,
         puede haber salido una parte. En los dos casos el cliente no ve el
         error y la conversación pasa a una persona.
+
+        Devuelve True si el turno se descartó porque la persona escribió algo
+        más mientras el agente pensaba (`llego_algo`): no salió ni se guardó
+        nada, y ese texto hay que contestarlo de nuevo.
         """
         try:
-            await asyncio.to_thread(f7.atender, conversacion, texto, corte, borrar)
+            resultado = await asyncio.to_thread(
+                f7.atender, conversacion, texto, corte, borrar, llego_algo
+            )
         except Exception as e:
             de_chatwoot = isinstance(e, ErrorDeChatwoot) or getattr(e, "de_chatwoot", False)
             await algo_se_rompio(
@@ -334,27 +365,164 @@ def crear_app(
                 CAUSA_CHATWOOT if de_chatwoot else CAUSA_MODELO,
                 "envio" if de_chatwoot else "modelo",
             )
+            return False
+        return f7.descartado_por_nuevos(resultado)
+
+    def espera_algo(conversacion: str) -> bool:
+        """(F7) Si esa persona escribió algo que todavía no entró en ningún turno.
+
+        Lo que se está juntando en la ráfaga, o lo que ya salió y espera su
+        turno. Lo de antes de un «borrar» no cuenta: no se va a contestar.
+        """
+        corte = f7.corte_actual(conversacion)
+        return buffer.juntando(conversacion) or any(
+            c == corte for _, c in en_espera.get(conversacion, ())
+        )
+
+    def llego_algo_nuevo(conversacion: str):
+        """(F7) La pregunta que el turno hace desde su hilo: ¿esta persona escribió algo más?
+
+        La ráfaga y la cola viven en el bucle de eventos; el turno corre en un
+        hilo aparte. Por eso no se mira desde el hilo: se le pide al bucle que
+        mire, y así la respuesta sale de un solo vistazo. Mirado de a partes, un
+        lote que justo pasa de la ráfaga a la cola no estaría en ninguna de las
+        dos.
+        """
+        bucle = asyncio.get_running_loop()
+        turno = asyncio.current_task()
+
+        def mirar(respuesta: concurrent.futures.Future) -> None:
+            try:
+                # Descartar es dejarle el lote al turno para que lo conteste de
+                # nuevo. Si al turno lo cancelaron, no hay quién: que salga.
+                sigue = (
+                    turno is not None
+                    and not turno.done()
+                    and not getattr(turno, "cancelling", lambda: 0)()
+                )
+                respuesta.set_result(sigue and not apagando and espera_algo(conversacion))
+            except Exception as e:
+                respuesta.set_exception(e)
+
+        def preguntar() -> bool:
+            respuesta: concurrent.futures.Future = concurrent.futures.Future()
+            try:
+                bucle.call_soon_threadsafe(mirar, respuesta)
+                return bool(respuesta.result(timeout=ESPERA_DE_UN_VISTAZO))
+            except Exception as e:
+                # Sin poder mirar (el servidor se está apagando), la respuesta
+                # sale: peor que una respuesta vieja es ninguna.
+                registro.warning(
+                    "[%s] no se pudo mirar si llegó algo nuevo (%s): la respuesta sale",
+                    conversacion,
+                    type(e).__name__,
+                )
+                return False
+
+        return preguntar
+
+    async def turno_de_f7(conversacion: str) -> None:
+        """(F7) Contesta, en un solo turno, todo lo que esa conversación tiene esperando.
+
+        Corre con el candado de la conversación tomado. La gente escribe de a
+        mensajes cortos y la ráfaga los parte en lotes: contestados de a uno,
+        el agente pregunta dos veces lo mismo o contesta sin haber leído lo
+        último. Por eso:
+
+        · se lleva todos los lotes que esperan, no solo el suyo;
+        · si la persona sigue escribiendo, espera a que esa ráfaga salga;
+        · si escribió algo más mientras el agente pensaba, la respuesta ya es
+          vieja: no salió ni se guardó, y ese texto vuelve a la cola adelante de
+          lo nuevo para contestarse todo junto.
+        """
+        descartes = 0
+        while True:
+            await buffer.esperar_a_que_salga(conversacion)
+
+            corte = f7.corte_actual(conversacion)
+            lotes = en_espera.pop(conversacion, [])
+            textos = [t for t, c in lotes if c == corte]
+            if len(textos) < len(lotes):
+                registro.info(
+                    "[%s] llegó «borrar» antes de que le tocara: no se contesta", conversacion
+                )
+            if not textos:
+                # Nada que contestar: se lo llevó, junto con lo suyo, el turno
+                # de adelante (o lo cortó un «borrar»).
+                return
+            if len(textos) > 1:
+                registro.info(
+                    "[%s] %s lotes esperaban turno: se contestan juntos",
+                    conversacion,
+                    len(textos),
+                )
+
+            texto = recortar(conversacion, "\n".join(textos))
+            registro.info("[%s] %s", conversacion, _CONTROL.sub(" ", texto)[:200])
+
+            # Cumplido el tope de descartes ya no se pregunta: se manda igual.
+            llego_algo = (
+                llego_algo_nuevo(conversacion) if descartes < DESCARTES_SEGUIDOS else None
+            )
+            if not await responder_f7(conversacion, texto, corte, False, llego_algo):
+                return
+
+            # No se pierde: vuelve a la cola, adelante de lo que llegó después.
+            descartes += 1
+            en_espera[conversacion] = [(texto, corte), *en_espera.get(conversacion, [])]
+
+    async def esperar_los_turnos_de_f7() -> None:
+        """(F7) Al apagar: espera (un rato) a que se conteste lo que esperaba su turno.
+
+        Los candados dan el turno en orden de llegada: cuando nos toca el de
+        una conversación, los que esperaban antes ya contestaron.
+        """
+
+        async def que_les_toque() -> None:
+            for conversacion in [c for c, cola in en_espera.items() if cola]:
+                async with candados[conversacion]:
+                    pass
+
+        try:
+            await asyncio.wait_for(que_les_toque(), ESPERA_AL_APAGAR)
+        except asyncio.TimeoutError:
+            registro.error(
+                "Al apagar quedaron sin contestar las conversaciones %s",
+                sorted(c for c, cola in en_espera.items() if cola),
+            )
+
+    def recortar(conversacion: str, texto: str) -> str:
+        """Lo que entra de más se corta antes de llegar al modelo."""
+        if len(texto) > config.largo_maximo_de_entrada:
+            registro.warning(
+                "[%s] entraron %s caracteres, se recortan a %s",
+                conversacion,
+                len(texto),
+                config.largo_maximo_de_entrada,
+            )
+            texto = texto[: config.largo_maximo_de_entrada]
+        return texto
 
     async def responder(conversacion: str, texto: str, borrar: bool = False) -> None:
         """Le pasa la ráfaga al agente y manda la respuesta por Chatwoot."""
         # (F7) Se anota antes de esperar el turno: si mientras espera llega un
         # «borrar», este lote es de antes y ya no se contesta.
         corte_f7 = f7.corte_actual(conversacion) if f7 is not None else 0
+        if f7 is not None and not borrar:
+            # (F7) El lote queda en la cola de su conversación: el turno que
+            # arranque se lleva todo lo que haya, no solo lo suyo.
+            en_espera.setdefault(conversacion, []).append((texto, corte_f7))
         async with candados[conversacion]:
-            if len(texto) > config.largo_maximo_de_entrada:
-                registro.warning(
-                    "[%s] entraron %s caracteres, se recortan a %s",
-                    conversacion,
-                    len(texto),
-                    config.largo_maximo_de_entrada,
-                )
-                texto = texto[: config.largo_maximo_de_entrada]
-
-            registro.info("[%s] %s", conversacion, _CONTROL.sub(" ", texto)[:200])
-
             if f7 is not None:
-                await responder_f7(conversacion, texto, corte_f7, borrar)
+                if borrar:
+                    registro.info("[%s] %s", conversacion, _CONTROL.sub(" ", texto)[:200])
+                    await responder_f7(conversacion, texto, corte_f7, True)
+                else:
+                    await turno_de_f7(conversacion)
                 return
+
+            texto = recortar(conversacion, texto)
+            registro.info("[%s] %s", conversacion, _CONTROL.sub(" ", texto)[:200])
 
             try:
                 # El "escribiendo..." y el agente son código bloqueante (urllib
@@ -545,6 +713,8 @@ def crear_app(
 
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
+        nonlocal apagando
+
         # Acá y no antes: uvicorn arma sus registros al arrancar, y un filtro
         # puesto antes de eso se puede perder.
         tapar_el_token_en_los_registros(config.chatwoot_webhook_token)
@@ -582,7 +752,10 @@ def crear_app(
         # Al apagar, soltamos lo que estaba esperando y esperamos (un rato)
         # lo que corría en segundo plano. Sin esto, un deploy justo en esos
         # segundos se come la ráfaga de alguien o lo deja sin la etiqueta.
+        apagando = True
         await buffer.vaciar()
+        if f7 is not None:
+            await esperar_los_turnos_de_f7()
         if en_curso:
             await asyncio.wait(set(en_curso), timeout=10)
 

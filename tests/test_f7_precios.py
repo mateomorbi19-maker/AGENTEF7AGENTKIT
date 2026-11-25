@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import io
+import re
 import sys
 from pathlib import Path
 
@@ -32,6 +33,9 @@ CIERRE = "Quisieras aprovechar el valor en transferencia o en 3 cuotas sin inter
 CONFUSION = "Creo que tuviste una confusion, repetime tu modelo de vehiculo asi veo si contamos con las medidas"
 SIN_MEDIDAS = ("No contamos con las medidas de tu vehiculo, te invito a pasar por nuestro taller en CABA para "
                "tomarlas y asi poder confeccionar las fundas")
+# Pedido de Mateo del 24/11: lo que se le agregó a la descripción del argumento de buscar_precio.
+AVISO_VARIOS_VEHICULOS = (" Si pide el mismo producto para varios vehículos, va un elemento por vehículo en la misma "
+                          "llamada.")
 
 # Importes inventados. La forma copia la de la planilla oficial.
 PLANILLA = [
@@ -124,7 +128,9 @@ def test_contrato_de_la_herramienta():
     # La descripción de buscar_precio cambió el 16/11 (sin pregunta final, pedido
     # de Mateo). La del argumento sigue igual a la de n8n.
     # 4530 de n8n más la aclaración del 20/11: un techo no es tapicería de butacas.
-    assert len(DESCRIPCION_PEDIDO_BUSCAR_PRECIO) == 4530 + 136
+    # Pedido de Mateo del 24/11: se suma el aviso de que varios vehículos van en la misma llamada
+    # (antes esta prueba fijaba 4530 + 136).
+    assert len(DESCRIPCION_PEDIDO_BUSCAR_PRECIO) == 4530 + 136 + len(AVISO_VARIOS_VEHICULOS)
     assert CIERRE not in DESCRIPCION_BUSCAR_PRECIO
 
 
@@ -186,9 +192,10 @@ def test_cotiza_y_manda_un_solo_mensaje_por_transferencia():
      "efectivo."),
     (pedido([{"producto": "fundas", "modelo": "Duster", "anio": 2019}]), "caba",
      "El juego completo de fundas a medida para Duster 2017+ (5 plazas) sale $175.000 por transferencia."),
+    # Pedido de Mateo del 24/11: antes seguía «\n\nFundas a medida para Batimovil: pendiente de confirmación.».
+    # La cotización trae solo lo que se pudo cotizar; lo que falta va en la continuación.
     (pedido([{"producto": "fundas", "modelo": "Clio"}, {"producto": "fundas", "modelo": "Batimovil"}]), "caba",
-     "El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia.\n\n"
-     "Fundas a medida para Batimovil: pendiente de confirmación."),
+     "El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia."),
 ])
 def test_textos_de_la_cotizacion(p, modalidad, texto):
     r, ctx, _ = correr(p, modalidad=modalidad)
@@ -832,7 +839,9 @@ def pasa_a_una_persona(r):
     {"producto": "fundas", "modelo": "SW4", "anio": 2020},             # una sola variante: SW4 2010
     {"producto": "fundas", "modelo": "SW4 2020"},                      # el año escrito junto al modelo
     {"producto": "fundas", "modelo": "Suran", "anio": 2012},           # SURAN 2017-2019 y SURAN 2009
-    {"producto": "tipo tapizado", "modelo": "Hilux", "anio": 2020},    # HILUX 2017 y HILUX 2013
+    # HILUX 2017 y HILUX 2013. Desde el 25/11 (regla de Mateo) esas filas valen de su año en
+    # adelante: un 2020 ya cotiza, y lo que queda sin cubrir es lo anterior a 2013.
+    {"producto": "tipo tapizado", "modelo": "Hilux", "anio": 2010},
 ])
 def test_anio_no_cubierto_pasa_a_una_persona(consulta):
     r, ctx = campana([consulta])
@@ -869,8 +878,9 @@ PARTNER_Y_SW4 = [{"producto": "fundas", "modelo": "Partner"}, {"producto": "fund
 
 def test_si_otro_item_se_cotizo_la_cotizacion_parcial_se_manda_igual():
     r, ctx = campana(PARTNER_Y_SW4)
+    # Pedido de Mateo del 24/11: sin «\n\nFundas a medida para SW4: pendiente de confirmación.».
     assert textos(ctx) == ["El juego completo de fundas a medida para Partner (5 plazas) sale $159.000 por "
-                           "transferencia.\n\nFundas a medida para SW4: pendiente de confirmación."]
+                           "transferencia."]
     assert r["estado"] == "parcial" and r["envio"]["estado"] == "aceptado" and r["cotizacion_enviada"] is True
     assert pasa_a_una_persona(r)
 
@@ -1661,10 +1671,13 @@ def test_la_pregunta_por_el_anio_no_tiene_tono_de_sistema():
     assert r["continuacion_obligatoria"] == "De qué año es tu vehículo?"
 
 
-def test_un_servicio_pendiente_se_nombra_sin_producto_o_servicio_para():
-    # R32: «Producto o servicio para Tapizado de Techo: pendiente de confirmación».
+def test_un_servicio_que_no_esta_en_la_lista_no_aparece_en_la_cotizacion():
+    # R32: «Producto o servicio para Tapizado de Techo: pendiente de confirmación». El 21/11 quedó
+    # «Tapizado de Techo: pendiente de confirmación.» y esta prueba se llamaba
+    # «test_un_servicio_pendiente_se_nombra_sin_producto_o_servicio_para». Pedido de Mateo del 24/11:
+    # esa frase no sale nunca. Va solo lo cotizado y la conversación pasa a una persona.
     r, ctx = el_2111([{"producto": "otros", "modelo": "tapizado de techo"}, {"producto": "otros", "modelo": "paneles de puerta"}])
-    assert textos(ctx) == ["Tapizado de Techo: pendiente de confirmación.\n\nPaneles de Puerta sale $77.000 por transferencia."]
+    assert textos(ctx) == ["Paneles de Puerta sale $77.000 por transferencia."]
     assert r["requiere_derivacion"] == "revision_especial"
 
 
@@ -1688,3 +1701,550 @@ def test_en_fundas_a_medida_lo_que_no_se_parece_a_nada_sigue_pidiendo_que_lo_rep
 
     r, _ = el_2111([{"producto": "fundas", "modelo": "asdasd"}])
     assert r["continuacion_obligatoria"] == TEXTO_CONFUSION
+
+
+# =============================================================================
+# Pedido de Mateo del 24/11 (conversación 14 de Chatwoot)
+# =============================================================================
+# - «pendiente de confirmación» no sale nunca: la cotización trae solo lo que se pudo cotizar.
+# - El mismo producto para varios vehículos: el primero completo y los demás en una línea corta.
+# - El texto fijo de envío de las fundas a medida no se pierde por pedir además otro producto.
+# - Con más de un vehículo en el pedido, la pregunta por el año dice de cuál.
+# Las filas llevan los nombres de la planilla oficial; los importes son inventados.
+
+PLANILLA_CONV14 = [
+    {"title": "Fundas a medida", "sheetId": 877828453, "values": [
+        ["TOYOTA"], _ENC, _MEDIOS,
+        ["HILUX CABINA DOBLE - 2005/2015", 200000, 210000, 100000, 110000],
+        ["HILUX 2026", 201000, 211000, 101000, 111000],
+        ["HILUX CABINA SIMPLE ", "-", "-", 102000, 112000, 62000, 72000],
+        ["JEEP"], _ENC, _MEDIOS,
+        ["RENEGADE", 190000, 199000, 95000, 99000],
+        ["FORD"], _ENC, _MEDIOS,
+        ["ECO SPORT", 140000, 150000, 80000, 90000],
+        ["PEUGEOT"], _ENC, _MEDIOS,
+        ["PARTNER", 149000, 159000, 89000, 99000],
+    ]},
+    {"title": "TIPO TAPIZADO", "sheetId": 613213257, "values": [
+        ["TOYOTA"], _ENC[:5], _MEDIOS[:5],
+        ["HILUX 2017", 300000, 310000, 150000, 160000],
+        ["HILUX 2013", 301000, 311000, 151000, 161000],
+        ["JEEP"], _ENC[:5], _MEDIOS[:5],
+        ["Renegade 2013", 302000, 312000, 152000, 162000],
+        ["PEUGEOT"], _ENC[:5], _MEDIOS[:5],
+        ["PARTNER 2018"],  # en la planilla esta fila no tiene importes
+    ]},
+    {"title": "Termoformadas", "sheetId": 0, "values": [
+        ["Marca", "Vehículo/Modelo", "EFECTIVO", "TRANSFERENCIA"],
+        ["Ford", "Ford EcoSport 2013 +", 30000, 33000],
+        ["Dodge-Ram-Jeep ", "Jeep Renegade 2015 +", 31000, 34000],
+        ["Toyota ", "Toyota Hilux 2016+", 32000, 35000],
+    ]},
+    {"title": "Otros", "sheetId": 59879218, "values": [
+        ["OTROS ACCESORIOS"],
+        ["Producto/servicio", "Valor EFECTIVO", "TRANSFERENCIA + 21%", "POSNET o CUOTAS 21% + 9%"],
+        [],
+        ["CUBRE VOLANTE", 20000, 22000, 25000],
+    ]},
+]
+PENDIENTE = "pendiente de confirmaci"
+ABONOS_ENVIO = ("Abonando en transferencia tenes un 10% de descuento realizando una seña en el encargo y el restante "
+                "previo a su envio.(abonas en dos partes)\n\nTambién podes abonar en 3 cuotas sin interés los días "
+                "miércoles y sábado en el precio indicado")
+OPCIONES_HILUX = ("Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: HILUX CABINA DOBLE - 2005/2015 o "
+                  "HILUX 2026 o HILUX CABINA SIMPLE?")
+ANIO_DEL_VEHICULO = "De qué año es tu vehículo?"
+
+
+def lector_conv14(titulos):
+    return [copy.deepcopy(h) for h in PLANILLA_CONV14 if h["title"] in titulos]
+
+
+def conv14(consultas, sesion=None, modalidad="envio", ctx=None, **extra):
+    """buscar_precio sobre esa planilla. Cada llamada es un turno nuevo, salvo que se pase `ctx`."""
+    ctx = ctx or contexto(sesion, modalidad=modalidad)
+    return herramienta.ejecutar(pedido(consultas, **extra), ctx, leer_hojas=lector_conv14), ctx
+
+
+def motor_conv14(consultas, modalidad="envio", tipo="consulta", **extra):
+    """El motor solo sobre esa planilla: el resultado completo, con sus mensajes."""
+    n = normalizar_entrada({**pedido(consultas, tipo=tipo, **extra), "modalidad": modalidad})
+    assert n["ok"], n["errores"]
+    return cotizar(n["entrada"], lector_conv14(n["hojas"]), None)
+
+
+def globos(ctx):
+    return [(g.tipo, g.texto) for g in ctx.sesion.salientes]
+
+
+def sin_importes(r):
+    """Lo que ve el modelo no trae importes (se saca la fecha de la consulta, que tiene números)."""
+    visto = str({**r, "consultado_en": None})
+    return "$" not in visto and not re.search(r"\d{3}\.\d{3}|\d{6}", visto)
+
+
+# --- «pendiente de confirmación» no sale nunca -------------------------------------------------
+
+@pytest.mark.parametrize("consultas, tipo, modalidad", [
+    # conversación 14: uno cotiza y al otro le falta el año
+    ([{"producto": "tipo tapizado", "modelo": "Hilux", "anio": 2017}, {"producto": "tipo tapizado", "modelo": "Renegade"}],
+     "consulta", "caba"),
+    ([{"producto": "cubrevolante"}, {"producto": "alfombra", "modelo": "Eco Sport"}], "consulta", "envio"),
+    # uno cotiza y el otro tiene que elegir la variante
+    ([{"producto": "fundas", "modelo": "Hilux"}, {"producto": "fundas", "modelo": "Renegade"}], "consulta", "envio"),
+    # uno cotiza y el otro no está en la lista, no tiene precio o no cubre el año
+    ([{"producto": "fundas", "modelo": "Renegade"}, {"producto": "fundas", "modelo": "Batimovil"}], "consulta", "caba"),
+    ([{"producto": "fundas", "modelo": "Partner"}, {"producto": "tipo tapizado", "modelo": "Partner"}], "comparacion",
+     "envio"),
+    ([{"producto": "fundas", "modelo": "Partner"}, {"producto": "tipo tapizado", "modelo": "Partner", "anio": 2018}],
+     "comparacion", "caba"),
+    ([{"producto": "tipo tapizado", "modelo": "Hilux", "anio": 2017},
+      {"producto": "tipo tapizado", "modelo": "Renegade", "anio": 2017}], "consulta", "caba"),
+    ([{"producto": "cubrevolante"}, {"producto": "otros", "modelo": "tapizado de techo"}], "consulta", "caba"),
+    ([{"producto": "cubrevolante"}, {"producto": "otros", "modelo": "tapizado de techo"}], "consulta", "envio"),
+    # un combo que no se puede completar
+    ([{"producto": "fundas", "modelo": "Renegade"}, {"producto": "alfombra", "modelo": "Renegade"}], "combo", "envio"),
+    # ninguno cotiza
+    ([{"producto": "fundas", "modelo": "Hilux"}, {"producto": "tipo tapizado", "modelo": "Renegade"}], "consulta", "caba"),
+    ([{"producto": "fundas", "modelo": "Batimovil"}], "consulta", "envio"),
+])
+def test_pendiente_de_confirmacion_no_sale_en_ningun_camino(consultas, tipo, modalidad):
+    res = motor_conv14(consultas, modalidad, tipo)
+    r, ctx = conv14(consultas, modalidad=modalidad, tipo=tipo)
+    al_cliente = [res["mensaje_cotizacion"] or "", *res["mensajes_cotizacion"], *textos(ctx),
+                  r["continuacion_obligatoria"]]
+    assert not any(PENDIENTE in t.lower() for t in al_cliente), al_cliente
+    # En la cotización va solo lo que se pudo cotizar: ningún texto de motivo ni de opciones.
+    motivos = [i["motivo"] for i in res["items"] if i.get("motivo")]
+    assert not any(m in t for m in motivos for t in res["mensajes_cotizacion"])
+    assert "Opciones:" not in (res["mensaje_cotizacion"] or "")
+    assert len(res["mensajes_cotizacion"]) == len(ctx.sesion.salientes)
+
+
+def test_si_nada_se_pudo_cotizar_no_hay_mensaje_de_cotizacion():
+    # Antes el motor armaba «Fundas a medida para Hilux\nEncontré más de una variante…\nOpciones: …».
+    # Ese texto nunca se mandaba, pero era el mensaje de la cotización: ahora no hay ninguno.
+    res = motor_conv14([{"producto": "fundas", "modelo": "Hilux"}, {"producto": "tipo tapizado", "modelo": "Renegade"}],
+                       "caba")
+    assert res["estado"] == "requiere_aclaracion"
+    assert res["mensaje_cotizacion"] is None and res["mensajes_cotizacion"] == []
+
+
+def test_el_mensaje_de_la_cotizacion_es_la_union_de_sus_mensajes():
+    res = motor_conv14([{"producto": "fundas", "modelo": "Renegade"}], "caba")
+    assert res["mensajes_cotizacion"] == ["El juego completo de fundas a medida para Renegade (5 plazas) sale "
+                                          "$199.000 por transferencia."]
+    assert res["mensaje_cotizacion"] == res["mensajes_cotizacion"][0]
+
+
+# --- Fundas a medida con envío para varios vehículos (texto de Mateo) -------------------------
+
+HILUX_Y_RENEGADE = [{"producto": "fundas", "modelo": "Hilux", "anio": 2026}, {"producto": "fundas", "modelo": "Renegade"}]
+ENVIO_HILUX = ("El juego completo de fundas en cuero automotor y a medida tiene un valor de $211.000 para tu Hilux en el "
+               "diseño y color que elijas.\n\nAbonando en transferencia tenes un 10% de descuento realizando una seña "
+               "en el encargo y el restante previo a su envio.(abonas en dos partes)\n\nTambién podes abonar en 3 "
+               "cuotas sin interés los días miércoles y sábado en el precio indicado")
+ENVIO_RENEGADE = "Para tu Renegade tiene un valor de $199.000"
+
+
+@pytest.mark.parametrize("metodo", [None, "cuotas"])
+def test_dos_vehiculos_con_envio_el_primero_completo_y_el_otro_en_un_mensaje_aparte(metodo):
+    r, ctx = conv14(HILUX_Y_RENEGADE, metodo=metodo)
+    assert globos(ctx) == [("cotizacion", ENVIO_HILUX), ("cotizacion", ENVIO_RENEGADE)]
+    assert r["estado"] == "cotizado" and r["cotizacion_enviada"] is True and r["continuacion_obligatoria"] == ""
+    # El id que queda anotado es el del primer mensaje.
+    assert r["envio"] == {"estado": "aceptado", "motivo": None, "registro_confirmado": True,
+                          "chatwoot_message_id": ctx.sesion.salientes[0].chatwoot_message_id}
+    assert sin_importes(r)
+    fila = ctx.sesion.registro("precios")[ctx.solicitud_id("precios-v1")]
+    assert fila["estado"] == "aceptado"
+    assert fila["resultado"]["mensajes_cotizacion"] == [ENVIO_HILUX, ENVIO_RENEGADE]
+    assert fila["resultado"]["mensaje_cotizacion"] == ENVIO_HILUX + "\n\n" + ENVIO_RENEGADE
+
+
+def test_tres_vehiculos_con_envio_son_tres_mensajes():
+    _, ctx = conv14(HILUX_Y_RENEGADE + [{"producto": "fundas", "modelo": "Partner"}])
+    assert globos(ctx) == [("cotizacion", ENVIO_HILUX), ("cotizacion", ENVIO_RENEGADE),
+                           ("cotizacion", "Para tu Partner tiene un valor de $159.000")]
+
+
+def test_el_vehiculo_se_nombra_como_lo_paso_el_modelo():
+    _, ctx = conv14([{"producto": "fundas", "modelo": "toyota hilux", "anio": 2026},
+                     {"producto": "fundas", "modelo": "JEEP RENEGADE"}])
+    assert [t.split("\n\n")[0] for t in textos(ctx)] == [
+        "El juego completo de fundas en cuero automotor y a medida tiene un valor de $211.000 para tu Toyota Hilux en el "
+        "diseño y color que elijas.",
+        "Para tu Jeep Renegade tiene un valor de $199.000"]
+
+
+def test_con_envio_si_un_vehiculo_tiene_que_elegir_la_variante_se_cotiza_el_otro_y_se_pregunta():
+    # El caso de la conversación 14 con fundas a medida: la Hilux tiene tres variantes.
+    r, ctx = conv14([{"producto": "fundas", "modelo": "Hilux"}, {"producto": "fundas", "modelo": "Renegade"}])
+    # El pedido nombra dos vehículos: el texto dice de cuál es el precio.
+    assert globos(ctx) == [("cotizacion", "El juego completo de fundas en cuero automotor y a medida tiene un valor de "
+                                          "$199.000 para tu Renegade en el diseño y color que elijas.\n\n" + ABONOS_ENVIO)]
+    assert r["estado"] == "parcial" and r["cotizacion_enviada"] is True and "requiere_derivacion" not in r
+    assert r["continuacion_obligatoria"] == OPCIONES_HILUX  # la aclaración de variantes queda como estaba
+
+
+def test_si_el_cliente_pide_otra_vez_el_precio_vuelven_a_salir_todos_los_mensajes():
+    sesion = SesionLocal(conversation_id=7)
+    conv14(HILUX_Y_RENEGADE, sesion)
+    r2, ctx2 = conv14(HILUX_Y_RENEGADE, sesion)  # otro turno: la misma cotización no se repite sola
+    assert r2["envio"]["motivo"] == "cotizacion_ya_enviada" and len(sesion.salientes) == 2
+
+    assert herramienta.reenviar_repetida(ctx2) is True
+
+    assert globos(ctx2) == [("cotizacion", ENVIO_HILUX), ("cotizacion", ENVIO_RENEGADE)] * 2
+    fila = sesion.registro("precios")[ctx2.solicitud_id("precios-v1")]
+    assert (fila["estado"], fila["chatwoot_message_id"]) == ("aceptado", sesion.salientes[2].chatwoot_message_id)
+    assert herramienta.reenviar_repetida(ctx2) is False and len(sesion.salientes) == 4
+
+
+def test_una_cotizacion_guardada_antes_del_cambio_se_reenvia_como_un_solo_mensaje():
+    # Las conversaciones que ya están guardadas en producción no tienen `mensajes_cotizacion`.
+    sesion = SesionLocal(conversation_id=7)
+    campana(PARTNER, sesion)
+    _, ctx2 = campana(PARTNER, sesion)
+    for fila in sesion.registro("precios").values():
+        fila["resultado"].pop("mensajes_cotizacion")
+    assert herramienta.reenviar_repetida(ctx2) is True
+    assert textos(ctx2) == [COTIZACION_PARTNER, COTIZACION_PARTNER]
+
+
+def test_si_un_mensaje_de_la_cotizacion_no_sale_el_envio_queda_desconocido():
+    sesion = SesionLocal(conversation_id=7)
+    mandar = sesion.mandar
+
+    def mandar_el_primero(tipo, texto="", **datos):
+        if sesion.salientes:
+            raise RuntimeError("se cortó")
+        return mandar(tipo, texto, **datos)
+    sesion.mandar = mandar_el_primero
+    r, _ = conv14(HILUX_Y_RENEGADE, sesion)
+    assert r["envio"] == {"estado": "desconocido", "motivo": "envio_no_confirmado", "chatwoot_message_id": None,
+                          "registro_confirmado": True}
+    assert r["continuacion_obligatoria"] == ERROR_ENVIO and len(sesion.salientes) == 1
+
+
+def test_dos_vehiculos_que_el_cliente_nombro_igual_se_distinguen_por_la_fila_de_la_planilla():
+    # Dos Duster de distinto año: «para tu Duster» y «Para tu Duster» no dirían cuál es cuál.
+    _, ctx = campana([{"producto": "fundas", "modelo": "Duster", "anio": 2010},
+                      {"producto": "fundas", "modelo": "Duster", "anio": 2019}], modalidad="envio")
+    assert [t.split("\n\n")[0] for t in textos(ctx)] == [
+        "El juego completo de fundas en cuero automotor y a medida tiene un valor de $170.000 para tu Duster en el diseño "
+        "y color que elijas.",
+        "Para tu Duster 2017+ tiene un valor de $175.000"]
+
+
+def test_el_mismo_vehiculo_pedido_dos_veces_se_cotiza_una_sola():
+    _, ctx = conv14([{"producto": "fundas", "modelo": "Renegade"}, {"producto": "fundas", "modelo": "Jeep Renegade"}])
+    assert globos(ctx) == [("cotizacion", "El juego completo de fundas en cuero automotor y a medida tiene un valor de "
+                                          "$199.000 en el diseño y color que elijas.\n\n" + ABONOS_ENVIO)]
+
+
+# En la planilla hay filas que valen para más de un vehículo («Voyager / Grand Voyager»).
+HOJA_VOYAGER = {"title": "Fundas a medida", "sheetId": 877828453, "values": [
+    ["CHRYSLER"], _ENC, _MEDIOS,
+    ["Voyager / Grand Voyager", 190000, 199000, 95000, 99000],
+]}
+
+
+def test_dos_vehiculos_que_comparten_la_fila_de_la_planilla_se_nombran_los_dos():
+    # Si se tomaran como el mismo vehículo pedido dos veces, el segundo quedaría sin nombrar.
+    ctx = contexto(modalidad="envio")
+    consultas = [{"producto": "fundas", "modelo": "Voyager"}, {"producto": "fundas", "modelo": "Grand Voyager"}]
+    herramienta.ejecutar(pedido(consultas), ctx, leer_hojas=lambda titulos: [copy.deepcopy(HOJA_VOYAGER)])
+    assert [t.split("\n\n")[0] for t in textos(ctx)] == [
+        "El juego completo de fundas en cuero automotor y a medida tiene un valor de $199.000 para tu Voyager en el "
+        "diseño y color que elijas.",
+        "Para tu Grand Voyager tiene un valor de $199.000"]
+
+
+def test_con_humano_no_sale_ninguno_de_los_mensajes():
+    sesion = SesionLocal(conversation_id=7, etiquetas=["humano"])
+    r, _ = conv14(HILUX_Y_RENEGADE, sesion)
+    assert r["envio"]["estado"] == "control_humano" and sesion.salientes == []
+
+
+def test_una_cotizacion_de_varios_mensajes_tampoco_se_repite_sola_y_si_cambia_se_manda():
+    sesion = SesionLocal(conversation_id=7)
+    conv14(HILUX_Y_RENEGADE, sesion)
+    r, _ = conv14(HILUX_Y_RENEGADE, sesion)  # otro turno, la misma cotización
+    assert r["envio"]["motivo"] == "cotizacion_ya_enviada" and len(sesion.salientes) == 2
+    r, ctx = conv14(HILUX_Y_RENEGADE[:1], sesion)  # ahora pide solo la Hilux: es otro texto
+    assert r["envio"]["estado"] == "aceptado" and len(sesion.salientes) == 3
+    assert textos(ctx)[-1].startswith("El juego completo de fundas en cuero automotor y a medida tiene un valor de "
+                                      "$211.000 en el diseño")
+
+
+# --- El mismo producto para varios vehículos, en cualquier otro caso --------------------------
+
+def test_dos_vehiculos_en_el_taller_el_segundo_va_corto_en_el_mismo_mensaje():
+    r, ctx = conv14(HILUX_Y_RENEGADE, modalidad="caba")
+    assert globos(ctx) == [("cotizacion", "El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 "
+                                          "por transferencia.\n\nPara tu Renegade sale $199.000.")]
+    assert r["estado"] == "cotizado" and r["continuacion_obligatoria"] == "" and sin_importes(r)
+
+
+TAPIZADO_HILUX = {"producto": "tipo tapizado", "modelo": "Hilux", "anio": 2017}
+TAPIZADO_HILUX_2017 = "El juego completo de fundas tipo tapizado para Hilux 2017 (5 plazas) sale $310.000 por transferencia."
+
+
+@pytest.mark.parametrize("modalidad", ["caba", "envio"])
+def test_tipo_tapizado_para_dos_vehiculos_el_segundo_va_corto(modalidad):
+    # Tipo tapizado no lleva el texto fijo de envío: con envío sale igual que en el taller.
+    _, ctx = conv14([TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": "Renegade", "anio": 2013}],
+                    modalidad=modalidad)
+    assert globos(ctx) == [("cotizacion", TAPIZADO_HILUX_2017 + "\n\nPara tu Renegade sale $312.000.")]
+
+
+@pytest.mark.parametrize("metodo, primero", [
+    ("efectivo", "El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $201.000 en efectivo."),
+    ("cuotas", "El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 en total, en 3 cuotas "
+               "sin interés."),
+])
+def test_el_segundo_vehiculo_va_corto_con_cualquier_medio_de_pago(metodo, primero):
+    _, ctx = conv14(HILUX_Y_RENEGADE, modalidad="caba", metodo=metodo)
+    assert textos(ctx) == [primero + "\n\nPara tu Renegade sale " + ("$190.000" if metodo == "efectivo" else "$199.000")
+                           + "."]
+
+
+def test_con_envio_dos_butacas_para_dos_vehiculos_no_llevan_el_texto_fijo():
+    # El texto fijo de envío es del juego completo. Dos butacas siguen con su oración.
+    _, ctx = conv14([{**c, "configuracion": "2 plazas"} for c in HILUX_Y_RENEGADE])
+    assert textos(ctx) == ["El juego de fundas a medida para Hilux 2026 (2 plazas) sale $111.000 por transferencia."
+                           "\n\nPara tu Renegade sale $99.000."]
+
+
+def test_con_otra_cobertura_cada_vehiculo_lleva_su_oracion_completa():
+    _, ctx = conv14([HILUX_Y_RENEGADE[0], {**HILUX_Y_RENEGADE[1], "configuracion": "2 plazas"}], modalidad="caba")
+    assert textos(ctx) == ["El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 por "
+                           "transferencia.\n\nEl juego de fundas a medida para Renegade (2 plazas) sale $99.000 por "
+                           "transferencia."]
+
+
+def test_con_mas_de_un_juego_cada_vehiculo_lleva_su_oracion_completa():
+    _, ctx = conv14([{**c, "cantidad": 2} for c in HILUX_Y_RENEGADE], modalidad="caba")
+    assert textos(ctx) == ["Los 2 juegos completos de fundas a medida para Hilux 2026 (5 plazas cada uno) salen "
+                           "$422.000 por transferencia en total ($211.000 por juego).\n\nLos 2 juegos completos de "
+                           "fundas a medida para Renegade (5 plazas cada uno) salen $398.000 por transferencia en "
+                           "total ($199.000 por juego)."]
+
+
+def test_con_dos_productos_y_dos_vehiculos_cada_producto_junta_sus_vehiculos():
+    _, ctx = conv14([HILUX_Y_RENEGADE[0], {"producto": "alfombra", "modelo": "Renegade", "anio": 2020},
+                     HILUX_Y_RENEGADE[1], {"producto": "alfombra", "modelo": "Hilux", "anio": 2020}], modalidad="caba")
+    assert textos(ctx) == ["El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 por "
+                           "transferencia.\n\nPara tu Renegade sale $199.000.\n\nLa alfombra termoformada para Jeep "
+                           "Renegade 2015 + sale $34.000 por transferencia.\n\nPara tu Hilux sale $35.000."]
+
+
+def test_dos_variantes_del_mismo_vehiculo_se_nombran_por_la_fila():
+    _, ctx = conv14([TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": "Hilux", "anio": 2013}], modalidad="caba")
+    assert textos(ctx) == [TAPIZADO_HILUX_2017 + "\n\nPara tu Hilux 2013 sale $311.000."]
+
+
+def test_la_comparacion_de_las_dos_fundas_de_un_vehiculo_sigue_en_un_parrafo():
+    _, ctx, _ = correr(pedido([{"producto": "fundas", "modelo": "Clio"}, {"producto": "tipo tapizado", "modelo": "Clio"}],
+                              tipo="comparacion"), modalidad="caba")
+    assert textos(ctx) == ["El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia. "
+                           "El juego completo de fundas tipo tapizado para Clio (5 plazas) sale $130.000 por "
+                           "transferencia."]
+
+
+# --- El texto fijo de envío no se pierde por pedir además otro producto -----------------------
+
+ENVIO_ECO_SPORT = ("El juego completo de fundas en cuero automotor y a medida tiene un valor de $150.000 en el diseño y "
+                   "color que elijas.\n\n" + ABONOS_ENVIO)
+
+
+def test_fundas_y_cubrevolante_con_envio_las_fundas_conservan_su_texto():
+    # Antes: «El juego completo de fundas a medida para Eco Sport (5 plazas) sale $150.000 por transferencia.»
+    r, ctx = conv14([{"producto": "fundas", "modelo": "Eco Sport"}, {"producto": "cubrevolante"}])
+    assert globos(ctx) == [("cotizacion", ENVIO_ECO_SPORT + "\n\nEl cubrevolante sale $22.000 por transferencia.")]
+    assert r["estado"] == "cotizado" and r["continuacion_obligatoria"] == ""
+
+
+def test_el_orden_del_pedido_se_respeta():
+    _, ctx = conv14([{"producto": "cubrevolante"}, {"producto": "fundas", "modelo": "Eco Sport"}])
+    assert textos(ctx) == ["El cubrevolante sale $22.000 por transferencia.\n\n" + ENVIO_ECO_SPORT]
+
+
+@pytest.mark.parametrize("modelo", ["Ford Eco Sport", "ecosport", "eco sport 2015"])
+def test_el_mismo_vehiculo_escrito_de_otra_forma_no_cuenta_como_otro(modelo):
+    # Con un solo vehículo en el pedido, el texto fijo no dice «para tu …».
+    _, ctx = conv14([{"producto": "fundas", "modelo": "Eco Sport"}, {"producto": "alfombra", "modelo": modelo,
+                                                                     "anio": 2015}])
+    assert textos(ctx) == [ENVIO_ECO_SPORT + "\n\nLa alfombra termoformada para Ford EcoSport 2013 + sale $33.000 por "
+                                             "transferencia."]
+
+
+def test_fundas_de_un_vehiculo_y_alfombra_de_otro_con_envio():
+    _, ctx = conv14([HILUX_Y_RENEGADE[0], {"producto": "alfombra", "modelo": "Renegade", "anio": 2020}])
+    assert textos(ctx) == [ENVIO_HILUX + "\n\nLa alfombra termoformada para Jeep Renegade 2015 + sale $34.000 por "
+                                         "transferencia."]
+
+
+def test_fundas_para_dos_vehiculos_y_otro_producto_con_envio():
+    # Lo que sigue a la línea corta del segundo vehículo va en otro mensaje, para que no se mezclen.
+    _, ctx = conv14([{"producto": "cubrevolante"}, *HILUX_Y_RENEGADE, {"producto": "alfombra", "modelo": "Renegade",
+                                                                      "anio": 2020}])
+    assert textos(ctx) == ["El cubrevolante sale $22.000 por transferencia.\n\n" + ENVIO_HILUX, ENVIO_RENEGADE,
+                           "La alfombra termoformada para Jeep Renegade 2015 + sale $34.000 por transferencia."]
+
+
+def test_la_comparacion_con_envio_lleva_el_texto_fijo_de_las_fundas():
+    _, ctx = conv14([HILUX_Y_RENEGADE[0], TAPIZADO_HILUX], tipo="comparacion")
+    assert textos(ctx) == [
+        "El juego completo de fundas en cuero automotor y a medida tiene un valor de $211.000 en el diseño y color que "
+        "elijas.\n\n" + ABONOS_ENVIO + "\n\nEl juego completo de fundas tipo tapizado para Hilux 2017 (5 plazas) sale "
+        "$310.000 por transferencia."]
+
+
+def test_el_total_de_un_combo_con_envio_sigue_en_una_sola_oracion():
+    # «Todo junto» es un total: no se desarma en el texto de las fundas más el resto.
+    _, ctx = conv14([{"producto": "fundas", "modelo": "Eco Sport"}, {"producto": "cubrevolante"}], tipo="combo")
+    assert textos(ctx) == ["El juego completo de fundas a medida para Eco Sport (5 plazas) y el cubrevolante salen "
+                           "$172.000 por transferencia."]
+
+
+def test_cubrevolante_y_alfombra_con_envio_sale_el_cubrevolante_y_se_pregunta_el_anio():
+    # Conversación 14: «El cubrevolante sale … \n\nAlfombra termoformada para Eco Sport: pendiente de confirmación.».
+    r, ctx = conv14([{"producto": "cubrevolante"}, {"producto": "alfombra", "modelo": "Eco Sport"}])
+    assert globos(ctx) == [("cotizacion", "El cubrevolante sale $22.000 por transferencia.")]
+    assert r["estado"] == "parcial" and "requiere_derivacion" not in r
+    assert r["continuacion_obligatoria"] == ANIO_DEL_VEHICULO  # un solo vehículo: la pregunta de siempre
+
+
+# --- La pregunta por el año dice de qué vehículo ----------------------------------------------
+
+def test_tipo_tapizado_para_dos_vehiculos_cotiza_uno_y_pregunta_el_anio_del_otro():
+    # Conversación 14: «…Hilux 2017 (5 plazas) sale $786.500 por transferencia.\n\nFundas tipo tapizado para
+    # Renegade: pendiente de confirmación.» y después «De qué año es tu vehículo?», sin decir cuál.
+    sesion = SesionLocal(conversation_id=7)
+    r, ctx = conv14([TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": "Renegade"}], sesion, modalidad="caba")
+    assert globos(ctx) == [("cotizacion", TAPIZADO_HILUX_2017)]
+    assert r["estado"] == "parcial" and "requiere_derivacion" not in r
+    assert r["continuacion_obligatoria"] == "De qué año es tu Renegade?"
+    # La variante que se le preguntó queda anotada como ofrecida, igual que con la pregunta de siempre.
+    assert clave_opcion("Renegade 2013") in sesion.registro("precios_aclaraciones")["0"]["ofrecidas"]
+
+
+@pytest.mark.parametrize("modelo, pregunta", [
+    ("jeep renegade", "De qué año es tu Jeep Renegade?"),
+    ("RENEGADE", "De qué año es tu Renegade?"),
+])
+def test_el_vehiculo_de_la_pregunta_es_el_que_paso_el_modelo(modelo, pregunta):
+    r, _ = conv14([TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": modelo}], modalidad="caba")
+    assert r["continuacion_obligatoria"] == pregunta
+
+
+def test_si_ninguno_cotiza_tambien_dice_de_que_vehiculo_es_el_anio():
+    r, ctx = conv14([{"producto": "tipo tapizado", "modelo": "Renegade"}, {"producto": "tipo tapizado", "modelo": "Hilux"}],
+                    modalidad="caba")
+    assert ctx.sesion.salientes == [] and r["estado"] == "requiere_aclaracion"
+    assert r["continuacion_obligatoria"] == "De qué año es tu Renegade?"
+
+
+@pytest.mark.parametrize("consultas", [
+    [{"producto": "alfombra", "modelo": "Eco Sport"}],
+    # dos productos para el mismo vehículo, o uno que no lleva vehículo: sigue habiendo uno solo
+    [{"producto": "fundas", "modelo": "Eco Sport"}, {"producto": "alfombra", "modelo": "Ford Eco Sport"}],
+    [{"producto": "fundas", "modelo": "Eco Sport"}, {"producto": "alfombra", "modelo": "Ecosport"}],  # junto o separado
+    [{"producto": "cubrevolante"}, {"producto": "alfombra", "modelo": "Eco Sport"}],
+])
+def test_con_un_solo_vehiculo_la_pregunta_por_el_anio_sigue_igual(consultas):
+    r, _ = conv14(consultas, modalidad="caba")
+    assert r["continuacion_obligatoria"] == ANIO_DEL_VEHICULO
+
+
+def test_la_pregunta_por_el_anio_tampoco_se_repite_dos_turnos_seguidos():
+    sesion = SesionLocal(conversation_id=7)
+    consultas = [TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": "Renegade"}]
+    conv14(consultas, sesion, modalidad="caba")
+    r, _ = conv14(consultas, sesion, modalidad="caba")
+    assert pasa_a_una_persona(r) and len(sesion.salientes) == 1
+
+
+def test_si_varios_necesitan_una_aclaracion_se_pregunta_de_a_una():
+    r, ctx = conv14([{"producto": "fundas", "modelo": "Hilux"}, {"producto": "tipo tapizado", "modelo": "Renegade"}],
+                    modalidad="caba")
+    assert ctx.sesion.salientes == [] and r["continuacion_obligatoria"] == OPCIONES_HILUX
+
+
+# --- Una fila sin importes pasa a una persona sin preguntar el año ----------------------------
+# Tipo tapizado para Partner: la planilla tiene «PARTNER 2018» sin ningún importe. Se le preguntaba
+# el año al cliente y, cuando lo contestaba, la conversación pasaba a Candela igual.
+
+def test_una_fila_sin_importes_no_pregunta_el_anio():
+    r, ctx = conv14([{"producto": "tipo tapizado", "modelo": "Partner"}], modalidad="caba")
+    assert pasa_a_una_persona(r) and ctx.sesion.salientes == []
+    assert (r["estado"], r["items"][0]["estado"]) == ("no_disponible", "sin_precio")
+
+
+@pytest.mark.parametrize("modalidad, cotizacion", [
+    ("caba", "El juego completo de fundas a medida para Partner (5 plazas) sale $159.000 por transferencia."),
+    ("envio", "El juego completo de fundas en cuero automotor y a medida tiene un valor de $159.000 en el diseño y "
+              "color que elijas.\n\n" + ABONOS_ENVIO),
+])
+def test_comparar_las_dos_fundas_cuando_tipo_tapizado_no_tiene_importes(modalidad, cotizacion):
+    r, ctx = conv14([{"producto": "fundas", "modelo": "Partner"}, {"producto": "tipo tapizado", "modelo": "Partner"}],
+                    modalidad=modalidad, tipo="comparacion")
+    assert globos(ctx) == [("cotizacion", cotizacion)]  # las fundas a medida se cotizan
+    assert r["estado"] == "parcial" and pasa_a_una_persona(r)  # y por tipo tapizado sigue Candela
+
+
+def test_una_fila_con_importes_sigue_preguntando_el_anio():
+    r, _ = conv14([{"producto": "tipo tapizado", "modelo": "Renegade"}], modalidad="caba")
+    assert "requiere_derivacion" not in r and r["continuacion_obligatoria"] == ANIO_DEL_VEHICULO
+
+
+# --- La descripción le avisa al modelo que puede pedir varios vehículos juntos ----------------
+
+def test_la_descripcion_dice_que_varios_vehiculos_van_en_una_sola_llamada():
+    assert AVISO_VARIOS_VEHICULOS in DESCRIPCION_PEDIDO_BUSCAR_PRECIO
+    assert "una consulta por vehículo" in DESCRIPCION_BUSCAR_PRECIO
+    assert PENDIENTE not in (DESCRIPCION_BUSCAR_PRECIO + DESCRIPCION_PEDIDO_BUSCAR_PRECIO + INSTRUCCIONES).lower()
+
+
+# -- Regla de Mateo (25/11): en TIPO TAPIZADO una fila con año vale desde ese año en adelante ----
+# «Renegade 2013» cubre 2013 en adelante. Con dos filas del mismo vehículo, cada una cubre hasta
+# el año anterior al de la siguiente (HILUX 2013: 2013 a 2016; HILUX 2017: 2017 en adelante).
+
+def _tt(modelo, anio=None):
+    return {"producto": "tipo tapizado", "modelo": modelo, **({"anio": anio} if anio else {})}
+
+
+def test_tipo_tapizado_la_fila_con_anio_vale_desde_ese_anio_en_adelante():
+    r, ctx = conv14([_tt("Renegade", 2017)], modalidad="caba")
+
+    assert r["estado"] == "cotizado", r
+    assert "$312.000" in textos(ctx)[0]
+    assert "Renegade 2017" in textos(ctx)[0] and "2013" not in textos(ctx)[0], "no se le nombra un año que no es el suyo"
+
+
+@pytest.mark.parametrize("anio, importe", [(2013, "$311.000"), (2016, "$311.000"), (2017, "$310.000"), (2024, "$310.000")])
+def test_con_dos_filas_cada_una_cubre_hasta_el_anio_anterior_a_la_siguiente(anio, importe):
+    r, ctx = conv14([_tt("Hilux", anio)], modalidad="caba")
+
+    assert r["estado"] == "cotizado", r
+    assert importe in textos(ctx)[0] and f"Hilux {anio}" in textos(ctx)[0]
+
+
+def test_un_anio_anterior_al_primero_publicado_sigue_pasando_a_una_persona():
+    r, ctx = conv14([_tt("Renegade", 2010)], modalidad="caba")
+
+    assert r["estado"] != "cotizado" and textos(ctx) == []
+    assert r.get("requiere_derivacion") == "revision_especial"
+
+
+def test_sin_el_anio_se_sigue_preguntando():
+    r, _ = conv14([_tt("Renegade")], modalidad="caba")
+    assert r["continuacion_obligatoria"] == ANIO_DEL_VEHICULO
+
+
+def test_en_fundas_a_medida_el_anio_de_la_fila_sigue_siendo_exacto():
+    # La regla es solo de la hoja TIPO TAPIZADO: «HILUX 2026» de Fundas a medida no cubre un 2027.
+    r, ctx = conv14([{"producto": "fundas", "modelo": "Hilux", "anio": 2027}], modalidad="caba")
+    assert r["estado"] != "cotizado" and textos(ctx) == []

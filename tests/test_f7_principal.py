@@ -565,3 +565,118 @@ def test_fase_de_objeciones_y_turnos_dichos_de_otra_manera(texto, fase):
 ])
 def test_modalidad_cuando_la_frase_empieza_por_el_producto(texto, esperado):
     assert _modalidad_20_11([], texto) == esperado
+
+
+# --- Conversación 14 de Chatwoot (24/11): cada frase fija en su mensaje -----
+# El horario y el link de la ubicación, escritos en renglones seguidos, salieron pegados en un globo.
+
+_HORARIO = "Te esperamos de lunes a viernes de 9 a 18 hs y sábado de 9 a 14 hs"
+_LINK = ("Nuestra ubicación exacta la podes ver ingresando a este link "
+         "https://maps.app.goo.gl/Nsyib1THu4WCN2L8A?g_st=ipc")
+_DIRECCION = "📍La dirección es Av. Olivera 1265 , CABA."
+_FIJAS = [_DIRECCION, _HORARIO, _LINK]
+
+
+@pytest.mark.parametrize("texto, globos", [
+    (_HORARIO + "\n" + _LINK, [_HORARIO, _LINK]),
+    (_HORARIO + " " + _LINK, [_HORARIO, _LINK]),
+    # La dirección sin el espacio antes de la coma, como la escribe el modelo.
+    ("📍La dirección es Av. Olivera 1265, CABA\n" + _HORARIO, ["📍La dirección es Av. Olivera 1265, CABA", _HORARIO]),
+    ("Dale! " + _HORARIO + "\nCualquier cosa avisame", ["Dale!", _HORARIO, "Cualquier cosa avisame"]),
+    # Pegada por una coma es la misma oración: no se corta.
+    (_HORARIO + ", así que los sábados a la tarde no", [_HORARIO + ", así que los sábados a la tarde no"]),
+    # Sin ninguna frase fija no cambia nada.
+    ("Hola,\nte respondo. ¿Avanzamos?", ["Hola, te respondo", "Avanzamos?"]),
+    ("", []), (None, []),
+])
+def test_cada_frase_fija_sale_en_su_globo(texto, globos):
+    from agente.f7.partir import separar_frases
+
+    assert partir_respuesta_f7(separar_frases(texto, _FIJAS)) == globos
+
+
+def test_separar_frases_no_toca_un_texto_sin_frases_fijas():
+    from agente.f7.partir import separar_frases
+
+    texto = "Sale por transferencia.\nQuerés ver fotos?"
+    assert separar_frases(texto, _FIJAS) == texto
+    assert separar_frases(texto, []) == texto
+
+
+# --- Conversación 14 de Chatwoot (24/11): la lista de productos -------------
+# Pedido de Mateo: si el cliente dice «mostrame» o algo por el estilo sin decir qué producto busca,
+# se le nombran los productos y se le pregunta si quiere conocer alguno en detalle.
+
+PREGUNTA_PASO_1 = ("Te gustaría recibir información de algun articulo en especial o quisieras conocer cuales son "
+                   "nuestros productos?")
+LISTA_DE_PRODUCTOS = ("Ofrecemos fundas a medida, fundas tipo tapizado, alfombras y cubrevolantes. "
+                      "¿Te gustaría conocer más en detalle alguno de esos productos?")
+
+
+def test_las_frases_del_paso_1_salen_del_guion():
+    from agente.f7.prompt import frases_paso_1
+
+    assert frases_paso_1(leer_bloques()) == [PREGUNTA_PASO_1, LISTA_DE_PRODUCTOS]
+    # El guion original de n8n no tiene la lista: ahí el paso 1 trae solo la pregunta.
+    assert frases_paso_1(leer_bloques(PROMPT_ORIGINAL_N8N)) == [PREGUNTA_PASO_1]
+    assert frases_paso_1({}) == []
+
+
+@pytest.mark.parametrize("textos, esperado", [
+    (["Precio de para Hilux", "Si", "Mostrame"], False), (["hola", "que tienen?", "todas las opciones"], False),
+    (["Dirección", "Y horarios de atención"], False), ([], False),
+    (["Funda para 208"], True), (["Busco fundas para eco sport"], True), (["hola", "Tenes cubre volante"], True),
+    (["Y alfombras"], True), (["quiero retapizar"], True), (["fundas tipo tapizado"], True),
+    (["hacen tapiceria?"], True), (["el cobertor de caja para una hilux"], True), (["algo para los asientos"], True),
+])
+def test_si_el_cliente_ya_nombro_algun_producto(textos, esperado):
+    from agente.f7.prompt import nombra_producto
+
+    assert nombra_producto(textos) is esperado
+
+
+@pytest.mark.parametrize("texto, respondiendo, esperado", [
+    # Pide que le muestren o le cuenten qué hay.
+    ("Mostrame", False, True), ("mostrame que tenes", False, True), ("cuáles son?", False, True),
+    ("Qué tienen?", False, True), ("los productos", False, True), ("Hola, qué productos tienen?", False, True),
+    ("quisiera conocer cuales son los productos", False, True), ("que ofrecen?", False, True),
+    ("y qué hacen?", False, True), ("mostrame todo", False, True), ("todos los productos", False, True),
+    # «Sí», «dale» o «todas» valen solo como respuesta a la pregunta del paso 1.
+    ("Si", True, True), ("sí", True, True), ("Dale", True, True), ("ok", True, True), ("Si\nMostrame", True, True),
+    ("Si por Fabbro\nPor favor", True, True), ("Todas las opciones\nMostrame", True, True), ("todas", True, True),
+    ("Si", False, False), ("dale", False, False), ("ok gracias", False, False), ("todas", False, False),
+    # Un pedido expreso de fotos o videos se atiende directo, sin la lista.
+    ("Hola! mandame fotos y videos de todo lo que hacen así veo", False, False), ("mostrame videos", False, False),
+    ("si, mandame fotos", True, False),
+    # Otra cosa.
+    ("me pasas el catalogo?", False, False), ("Precio de para Hilux", False, False), ("hola", False, False),
+    ("para una hilux", True, False), ("si, quiero hablar con una persona", True, False),
+    ("qué productos tienen para motos?", False, False), ("qué hacen los sábados?", False, False),
+    ("si me conviene voy al taller", True, False), ("", False, False), (None, True, False),
+])
+def test_cuando_el_cliente_pide_que_le_cuenten_que_productos_hay(texto, respondiendo, esperado):
+    from agente.f7.prompt import pide_ver_productos
+
+    assert pide_ver_productos(texto, respondiendo) is esperado
+
+
+def _prompt_con(bloques, metadatos, **entrada):
+    return ensamblar_prompt({"texto": "Si\nMostrame", "modalidad_confirmada": "sin_confirmar",
+                             "saludo_inicial_enviado": False, "multimedia_registrada": [], **entrada},
+                            bloques, FECHA, metadatos)["prompt_ensamblado"]
+
+
+def test_el_aviso_de_la_lista_trae_la_frase_tal_cual_y_cambia_la_accion_final(metadatos):
+    guion = leer_bloques()
+    p = _prompt_con(guion, metadatos, lista_de_productos="listar")
+    aviso = next(linea for linea in p.splitlines() if linea.startswith("- LISTA DE PRODUCTOS:"))
+    assert "«" + LISTA_DE_PRODUCTOS + "»" in aviso and "sin herramientas" in aviso
+    assert "Lista de productos" in p.rsplit("ACCIÓN FINAL:", 1)[1]
+    # Con la pregunta ya hecha, o con la lista ya enviada, el aviso es otro.
+    hecha = _prompt_con(guion, metadatos, lista_de_productos="ya_preguntada")
+    assert "- PREGUNTA DEL PASO 1 YA HECHA:" in hecha and "«" + LISTA_DE_PRODUCTOS + "»" in hecha
+    enviada = _prompt_con(guion, metadatos, lista_de_productos="ya_enviada")
+    assert "- LISTA DE PRODUCTOS YA ENVIADA:" in enviada and LISTA_DE_PRODUCTOS not in enviada.split("YA ENVIADA:")[1]
+    # Sin ese dato el prompt no cambia.
+    assert "LISTA DE PRODUCTOS" not in _prompt_con(guion, metadatos)
+    assert "PASO 1 YA HECHA" not in _prompt_con(guion, metadatos, lista_de_productos=None)

@@ -1301,3 +1301,348 @@ def test_el_error_de_la_base_no_muestra_la_clave():
     limpio = texto_sin_secretos(f'missing "=" after "{dsn}"', [dsn, ""])
 
     assert "CLAVE-SECRETA" not in limpio and "missing" in limpio
+
+
+# -- Las ráfagas: el cliente sigue escribiendo mientras el agente piensa (24/11) --------
+#
+# Conversación 14 de Chatwoot, 21/11, de 20:55:42 a 20:57:34. El cliente escribe mensajes
+# cortos seguidos; la espera de la ráfaga los partió en lotes y cada lote se contestó por
+# separado: una respuesta pensada antes de que llegara «Por encima» volvió a preguntar lo
+# que ya estaba contestado, y la pregunta de envío o taller salió dos veces.
+
+import threading  # noqa: E402
+import time  # noqa: E402
+
+VIEJA = (
+    "Para poder avanzar con tu Hilux necesito que me confirmes si querés cambiar el tapizado "
+    "original o colocar unas fundas que se coloquen por encima"
+)
+ENVIO_O_TALLER = "Quisieras la opción de envio o colocarlo en nuestro taller?"
+PREGUNTA_DE_MODALIDAD = (
+    "Hacemos envios a todo el pais y nuestro taller esta situado en CABA\n\n" + ENVIO_O_TALLER
+)
+
+
+class ModeloQueTarda(ModeloFalso):
+    """Un modelo que tarda lo que la prueba quiera.
+
+    Avisa cuando empezó a pensar y no contesta hasta que lo sueltan: así se puede hacer
+    llegar un mensaje «mientras el agente piensa» sin depender del reloj.
+    """
+
+    def __init__(self, respuestas):
+        super().__init__(respuestas)
+        self._pensando = threading.Semaphore(0)
+        self._seguir = threading.Semaphore(0)
+
+    def invoke(self, mensajes):
+        self._pensando.release()
+        assert self._seguir.acquire(timeout=5), "nadie soltó al modelo"
+        return super().invoke(mensajes)
+
+    def esperar_que_piense(self) -> bool:
+        return self._pensando.acquire(timeout=5)
+
+    def soltar(self) -> None:
+        self._seguir.release()
+
+
+def escribe(web, texto, id_mensaje, conversacion=27):
+    """El cliente manda un mensaje por WhatsApp (cada uno con su id, como en Chatwoot)."""
+    respuesta = web.post(
+        f"/chatwoot/{TOKEN}", json=evento(texto, conversacion=conversacion, id_mensaje=id_mensaje)
+    )
+    assert respuesta.status_code == 200
+    return respuesta.json()["estado"]
+
+
+def lotes_pensados(modelo) -> list[str]:
+    """Lo último que el modelo tuvo delante en cada llamada: el lote que se estaba contestando."""
+    return [entrada[-1].content for entrada in modelo.entradas]
+
+
+def sin_envio(almacen, conversacion="27") -> list[str]:
+    return [turno["sin_envio"] for turno in almacen.turnos(conversacion)]
+
+
+# La atención (un turno): la respuesta que quedó vieja no se manda ni se guarda.
+
+
+def test_si_el_cliente_escribio_algo_mas_mientras_pensaba_la_respuesta_no_sale_ni_se_guarda():
+    servicio, canal, almacen, _, _ = atencion([AIMessage(VIEJA)])
+
+    resultado = servicio.atender("27", "Y una jeep renegade", llego_algo=lambda: True)
+
+    assert canal.mandado() == [], "ni el saludo: para el cliente ese turno no existió"
+    assert almacen.cargar("27") is None, "la memoria no puede decir que salió lo que no salió"
+    assert servicio.descartado_por_nuevos(resultado), "el servidor tiene que saberlo: lo contesta de nuevo"
+
+
+def test_la_respuesta_descartada_queda_anotada_para_poder_verla_despues():
+    servicio, _, almacen, _, _ = atencion([AIMessage(VIEJA)])
+
+    servicio.atender("27", "Y una jeep renegade", llego_algo=lambda: True)
+
+    turno = almacen.turnos("27")[0]
+    assert turno["lote"] == "Y una jeep renegade"
+    assert turno["sin_envio"] == "mensajes_nuevos" and turno["entrega"] == []
+    assert "mensajes nuevos" in turno["nota"]
+
+
+def test_sin_nada_nuevo_la_respuesta_sale_como_siempre():
+    servicio, canal, almacen, _, _ = atencion([AIMessage("En qué te puedo ayudar?")])
+
+    resultado = servicio.atender("27", "hola", llego_algo=lambda: False)
+
+    assert canal.mandado() == [("texto", SALUDO_INICIAL), ("texto", "En qué te puedo ayudar?")]
+    assert almacen.cargar("27") is not None
+    assert not servicio.descartado_por_nuevos(resultado)
+    assert sin_envio(almacen) == [""]
+
+
+def test_se_pregunta_con_la_respuesta_ya_pensada_y_antes_de_guardar_y_de_mandar():
+    servicio, canal, almacen, modelo, _ = atencion([AIMessage("En qué te puedo ayudar?")])
+    momento = {}
+
+    def llego_algo():
+        momento.update(
+            pensado=len(modelo.entradas), guardado=almacen.cargar("27"), mandado=list(canal.mandado())
+        )
+        return False
+
+    servicio.atender("27", "hola", llego_algo=llego_algo)
+
+    assert momento == {"pensado": 1, "guardado": None, "mandado": []}
+
+
+def test_despues_de_un_descarte_el_saludo_sale_una_sola_vez():
+    servicio, canal, _, modelo, _ = atencion([AIMessage(VIEJA), AIMessage("Dale")])
+
+    servicio.atender("27", "hola", llego_algo=lambda: True)
+    servicio.atender("27", "hola\nquiero fundas", llego_algo=lambda: False)
+
+    assert canal.mandado() == [("texto", SALUDO_INICIAL), ("texto", "Dale")]
+    visto = [m.content for m in modelo.entradas[1][1:]]
+    assert visto == ["hola\nquiero fundas"], "lo descartado no quedó en la memoria: «hola» no está dos veces"
+
+
+def test_borrar_no_se_descarta_por_mensajes_nuevos():
+    servicio, canal, _, _, _ = atencion([])
+
+    resultado = servicio.atender("27", "borrar", borrar=True, llego_algo=lambda: True)
+
+    assert canal.mandado() == [("texto", ACK_BORRAR)]
+    assert not servicio.descartado_por_nuevos(resultado)
+
+
+def test_un_turno_cortado_por_borrar_no_queda_para_contestar_de_nuevo():
+    canal = CanalDeMentira()
+    donde = {}
+
+    class ModeloLento(ModeloFalso):
+        def invoke(self, mensajes):
+            donde["servicio"].pedir_corte("27")  # llegó «borrar» mientras el modelo pensaba
+            return super().invoke(mensajes)
+
+    servicio, _, almacen, _, _ = atencion([], canal=canal, modelo=ModeloLento([AIMessage("En qué te ayudo?")]))
+    donde["servicio"] = servicio
+
+    resultado = servicio.atender("27", "hola", llego_algo=lambda: True)
+
+    assert canal.mandado() == [] and almacen.cargar("27") is None
+    assert not servicio.descartado_por_nuevos(resultado), "lo de antes del «borrar» no se contesta más"
+
+
+# El servidor: junta lo que espera y no manda la respuesta vieja.
+
+
+def test_la_rafaga_real_de_la_conversacion_14_sale_en_una_sola_respuesta():
+    # 20:56:16 «Y una jeep renegade» · 20:56:33 «Por encima» (el agente ya pensaba) ·
+    # 20:56:49 «Fundas tipo tapizado quiero» (un segundo tarde para la ráfaga anterior).
+    modelo = ModeloQueTarda([AIMessage(VIEJA), AIMessage(PREGUNTA_DE_MODALIDAD)])
+    servicio, canal, almacen, _, _ = atencion([], modelo=modelo)
+
+    with servidor(servicio, canal, buffer_segundos=0.1) as web:
+        escribe(web, "Y una jeep renegade", 1)
+        assert modelo.esperar_que_piense()
+        escribe(web, "Por encima", 2)                   # llega mientras el agente piensa
+        time.sleep(0.25)                                # su ráfaga se cierra: queda esperando turno
+        escribe(web, "Fundas tipo tapizado quiero", 3)  # y este queda juntándose
+        modelo.soltar()                                 # el modelo termina: su respuesta ya es vieja
+        assert modelo.esperar_que_piense(), "se piensa de nuevo, con todo a la vista"
+        modelo.soltar()
+        assert esperar(lambda: ("texto", ENVIO_O_TALLER) in canal.mandado())
+        time.sleep(0.3)                                 # por si quedara algo más por salir
+
+    textos = [texto for _, texto in canal.mandado()]
+    assert lotes_pensados(modelo) == [
+        "Y una jeep renegade",
+        "Y una jeep renegade\nPor encima\nFundas tipo tapizado quiero",
+    ], "la segunda vez tuvo a la vista los tres mensajes, en el orden en que llegaron"
+    assert VIEJA not in textos, "la respuesta pensada antes de «Por encima» no sale"
+    assert textos.count(ENVIO_O_TALLER) == 1, "la pregunta de envío o taller sale una sola vez"
+    assert textos.count(SALUDO_INICIAL) == 1, "y el saludo también"
+    assert sin_envio(almacen) == ["mensajes_nuevos", ""], "el descarte queda anotado"
+    _, memoria = desempaquetar(almacen.cargar("27"), 27)
+    assert [texto for rol, texto in memoria if rol == "human"] == [
+        "Y una jeep renegade\nPor encima\nFundas tipo tapizado quiero"
+    ], "en la memoria quedó un solo turno, con los tres mensajes"
+
+
+def test_los_lotes_que_esperaban_turno_se_contestan_juntos():
+    # Llegan cuando el agente ya está mandando su respuesta (no es vieja: sale entera).
+    modelo = ModeloFalso([AIMessage("En qué te puedo ayudar?"), AIMessage("Dale")])
+    servicio, canal, almacen, _, _ = atencion([], modelo=modelo)
+    mandando, seguir = threading.Event(), threading.Event()
+
+    def pausa(_segundos):  # la pausa entre el saludo y la respuesta: ahí se frena el primer turno
+        mandando.set()
+        seguir.wait(5)
+
+    servicio._dormir = pausa
+
+    with servidor(servicio, canal, buffer_segundos=0.05) as web:
+        escribe(web, "hola", 1)
+        assert mandando.wait(5)
+        escribe(web, "una consulta", 2)
+        time.sleep(0.2)                  # cerró su ráfaga: espera su turno
+        escribe(web, "quiero fundas", 3)
+        time.sleep(0.2)                  # otro lote, también esperando
+        seguir.set()
+        assert esperar(lambda: ("texto", "Dale") in canal.mandado())
+        time.sleep(0.2)
+
+    assert canal.mandado() == [
+        ("texto", SALUDO_INICIAL), ("texto", "En qué te puedo ayudar?"), ("texto", "Dale"),
+    ]
+    assert lotes_pensados(modelo) == ["hola", "una consulta\nquiero fundas"], "un solo turno para los dos lotes"
+    assert sin_envio(almacen) == ["", ""], "acá no se descartó nada"
+
+
+def test_al_que_no_para_de_escribir_se_le_contesta_igual_al_tercer_intento():
+    modelo = ModeloQueTarda([
+        AIMessage(VIEJA), AIMessage(VIEJA), AIMessage("Dale"), AIMessage("En qué te puedo ayudar?"),
+    ])
+    servicio, canal, almacen, _, _ = atencion([], modelo=modelo)
+
+    with servidor(servicio, canal, buffer_segundos=0.05) as web:
+        escribe(web, "hola", 1)
+        for numero, texto in enumerate(["una consulta", "quiero fundas", "estas ahi"], start=2):
+            assert modelo.esperar_que_piense()
+            escribe(web, texto, numero)  # escribe otra vez mientras el agente piensa
+            modelo.soltar()
+        assert modelo.esperar_que_piense(), "lo último que escribió tiene su propio turno"
+        modelo.soltar()
+        assert esperar(lambda: ("texto", "En qué te puedo ayudar?") in canal.mandado())
+        time.sleep(0.2)
+
+    assert lotes_pensados(modelo) == [
+        "hola",
+        "hola\nuna consulta",
+        "hola\nuna consulta\nquiero fundas",
+        "estas ahi",
+    ]
+    assert sin_envio(almacen) == ["mensajes_nuevos", "mensajes_nuevos", "", ""], "dos descartes; el tercero sale"
+    assert canal.mandado() == [
+        ("texto", SALUDO_INICIAL), ("texto", "Dale"), ("texto", "En qué te puedo ayudar?"),
+    ]
+
+
+def test_borrar_corta_los_lotes_que_esperaban_turno():
+    modelo = ModeloQueTarda([AIMessage("no debería salir")])
+    servicio, canal, almacen, _, _ = atencion([], modelo=modelo)
+
+    with servidor(servicio, canal, buffer_segundos=0.05) as web:
+        escribe(web, "hola", 1)
+        assert modelo.esperar_que_piense()
+        escribe(web, "quiero fundas", 2)
+        time.sleep(0.2)                  # ya salió de la ráfaga: espera su turno
+        assert escribe(web, "borrar", 3) == "borrar"
+        modelo.soltar()
+        assert esperar(lambda: canal.mandado() == [("texto", ACK_BORRAR)])
+        time.sleep(0.3)
+
+    assert canal.mandado() == [("texto", ACK_BORRAR)], "ni lo que pensaba ni lo que esperaba se contesta"
+    assert lotes_pensados(modelo) == ["hola"]
+    assert almacen.turnos("27")[-1]["accion"] == "borrar"
+
+
+def test_borrar_corta_tambien_lo_descartado_que_esperaba_a_la_rafaga():
+    modelo = ModeloQueTarda([AIMessage(VIEJA)])
+    servicio, canal, almacen, _, _ = atencion([], modelo=modelo)
+
+    # Con medio segundo de espera, lo que escribe mientras el agente piensa sigue juntándose
+    # cuando llega el «borrar».
+    with servidor(servicio, canal, buffer_segundos=0.5) as web:
+        escribe(web, "hola", 1)
+        assert modelo.esperar_que_piense()
+        escribe(web, "quiero fundas", 2)
+        modelo.soltar()
+        assert esperar(lambda: sin_envio(almacen) == ["mensajes_nuevos"])
+        assert escribe(web, "borrar", 3) == "borrar"
+        assert esperar(lambda: canal.mandado() == [("texto", ACK_BORRAR)])
+        time.sleep(0.8)                  # la ráfaga de «quiero fundas» ya habría salido
+
+    assert canal.mandado() == [("texto", ACK_BORRAR)], "confirma ya, y lo de antes no se contesta"
+    assert lotes_pensados(modelo) == ["hola"], "no se volvió a pensar nada"
+
+
+def test_lo_que_escribe_otra_conversacion_no_descarta_ni_se_mezcla():
+    modelo = ModeloQueTarda([AIMessage("Dale"), AIMessage("Dale")])
+    servicio, canal, almacen, _, _ = atencion([], modelo=modelo)
+
+    with servidor(servicio, canal, buffer_segundos=0.05) as web:
+        escribe(web, "quiero fundas", 1, conversacion=27)
+        assert modelo.esperar_que_piense()
+        escribe(web, "busco alfombras", 2, conversacion=28)  # otra persona, mientras el agente piensa
+        assert modelo.esperar_que_piense(), "se atiende a la par, sin esperar a la primera"
+        modelo.soltar()
+        modelo.soltar()
+        assert esperar(lambda: len(canal.mandado("27")) == 2 and len(canal.mandado("28")) == 2)
+        time.sleep(0.2)
+
+    for conversacion in ("27", "28"):
+        assert canal.mandado(conversacion) == [("texto", SALUDO_INICIAL), ("texto", "Dale")]
+        assert sin_envio(almacen, conversacion) == [""], "nadie descartó nada por la otra"
+    assert sorted(lotes_pensados(modelo)) == ["busco alfombras", "quiero fundas"]
+
+
+def test_al_apagar_lo_descartado_se_contesta_junto_con_lo_que_estaba_juntandose():
+    modelo = ModeloQueTarda([AIMessage(VIEJA), AIMessage("Dale")])
+    servicio, canal, almacen, _, _ = atencion([], modelo=modelo)
+
+    # Con un segundo de espera, «quiero fundas» sigue juntándose cuando se apaga el servidor.
+    with servidor(servicio, canal, buffer_segundos=1) as web:
+        escribe(web, "hola", 1)
+        assert modelo.esperar_que_piense()
+        escribe(web, "quiero fundas", 2)
+        modelo.soltar()
+        assert esperar(lambda: sin_envio(almacen) == ["mensajes_nuevos"])
+        modelo.soltar()                  # para el turno que viene: nadie lo va a frenar
+    # ...y acá se apagó (un deploy).
+
+    assert canal.mandado() == [("texto", SALUDO_INICIAL), ("texto", "Dale")]
+    assert lotes_pensados(modelo) == ["hola", "hola\nquiero fundas"]
+
+
+def test_al_apagar_lo_que_esperaba_turno_tambien_se_contesta():
+    modelo = ModeloFalso([AIMessage("En qué te puedo ayudar?"), AIMessage("Dale")])
+    servicio, canal, _, _, _ = atencion([], modelo=modelo)
+    mandando = threading.Event()
+
+    def pausa(_segundos):  # el primer turno tarda en mandar: mientras, se apaga el servidor
+        mandando.set()
+        time.sleep(0.4)
+
+    servicio._dormir = pausa
+
+    with servidor(servicio, canal, buffer_segundos=0.05) as web:
+        escribe(web, "hola", 1)
+        assert mandando.wait(5)
+        escribe(web, "quiero fundas", 2)
+        time.sleep(0.2)                  # ya salió de la ráfaga: espera su turno
+
+    assert canal.mandado() == [
+        ("texto", SALUDO_INICIAL), ("texto", "En qué te puedo ayudar?"), ("texto", "Dale"),
+    ]
+    assert lotes_pensados(modelo) == ["hola", "quiero fundas"]

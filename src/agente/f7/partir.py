@@ -171,3 +171,42 @@ def partir_respuesta_f7(texto: object) -> list[str]:
 
     partes = (_js_trim(_TOKEN.sub(restaurar, s)) for s in text.split("."))
     return [p for p in partes if p]
+
+
+# ---------------------------------------------------------------------------
+# Conversación 14 de Chatwoot (24/11). Esto ya no es port de n8n.
+
+_SOLO_SIGNOS = re.compile(r"[^\w]+\Z")
+_BLANCOS = "[ \t\r\n]"
+
+
+def _patron_de_frase(frase: str) -> re.Pattern | None:
+    """La frase aceptando otros espacios entre sus palabras, con o sin el punto final.
+
+    «1265 , CABA» también reconoce «1265, CABA»: el modelo suele sacar ese espacio.
+    """
+    palabras = frase.strip().rstrip(".").split()
+    if not palabras:
+        return None
+    cuerpo = re.escape(palabras[0])
+    for anterior, palabra in zip(palabras, palabras[1:]):
+        pegadas = _SOLO_SIGNOS.match(anterior) or _SOLO_SIGNOS.match(palabra)
+        cuerpo += (_BLANCOS + "*" if pegadas else _BLANCOS + "+") + re.escape(palabra)
+    # Los blancos de antes y de después cuentan solo si del otro lado hay texto.
+    return re.compile(r"((?<=\S)" + _BLANCOS + "+)?(" + cuerpo + r"\.?)(" + _BLANCOS + r"+(?=\S))?")
+
+
+def separar_frases(texto: object, frases) -> str:
+    """Deja cada frase fija en su propio párrafo, para que `partir_respuesta_f7` la mande en su globo.
+
+    El horario y el link de la ubicación, escritos en renglones seguidos, salieron pegados en un
+    mismo mensaje. Solo separa donde la frase está pegada a lo demás por espacios o un salto de
+    línea: «…de 9 a 14 hs, así que los sábados…» sigue siendo una sola oración.
+    """
+    texto = _a_texto(texto)
+    for frase in frases or ():
+        patron = _patron_de_frase(frase) if isinstance(frase, str) else None
+        if patron is not None:
+            texto = patron.sub(
+                lambda m: ("\n\n" if m.group(1) else "") + m.group(2) + ("\n\n" if m.group(3) else ""), texto)
+    return texto
