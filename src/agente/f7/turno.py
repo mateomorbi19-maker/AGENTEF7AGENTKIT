@@ -606,9 +606,12 @@ class AgenteF7:
                     detalle.pop("preguntas_sacadas", None)
             # El mismo mensaje no sale dos veces seguidas: el cliente escribió de a mensajes cortos y
             # recibió la pregunta de envío o taller dos veces en diez segundos.
+            # Conversación 27 (30/11, decisión de Mateo): si el cliente preguntó algo («cuanto sale?»
+            # antes de elegir envío o taller), la respuesta sale aunque repita la anterior.
+            pregunto = "?" in texto or bool(_RX_PREGUNTA_DEL_CLIENTE.search(_plano(texto)))
             ultimo = sesion.registro("turno").get("ultimo") or {}
             llano = _plano(salida_final)
-            if (llano and ultimo.get("texto") == llano and ultimo.get("epoca") == sesion.epoca
+            if (llano and not pregunto and ultimo.get("texto") == llano and ultimo.get("epoca") == sesion.epoca
                     and time.time() - (ultimo.get("t") or 0) < REPETICION_SEGUNDOS
                     and not any(g.tipo != "saludo" for g in sesion.salientes)):
                 detalle["repetido"] = True
@@ -645,7 +648,7 @@ class AgenteF7:
             if not any(g.tipo != "saludo" for g in sesion.salientes) and precios.reenviar_repetida(contexto):
                 detalle["cotizacion_reenviada"] = True
             if (not any(g.tipo != "saludo" for g in sesion.salientes) and not detalle.get("repetido")
-                    and ("?" in texto or _RX_PREGUNTA_DEL_CLIENTE.search(_plano(texto))
+                    and (pregunto
                          # Conversación 14 (24/11): se sacó una pregunta repetida y no quedó nada para
                          # decirle: el cliente tampoco queda sin respuesta.
                          or detalle.get("preguntas_sacadas"))

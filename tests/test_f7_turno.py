@@ -1690,3 +1690,17 @@ def test_no_manda_dos_veces_seguidas_el_mismo_mensaje():
     # Pasado un rato sí puede volver a preguntarlo.
     a.sesion.registro("turno")["ultimo"]["t"] -= 600
     assert _textos(a.responder("hola?"))[-1].startswith("Quisieras la opción de envio")
+
+
+@pytest.mark.parametrize("pregunta", ["cuanto sale?", "cuanto sale"])
+def test_si_el_cliente_pregunto_algo_la_respuesta_sale_aunque_repita_la_anterior(pregunta):
+    # Conversación 27 (30/11): después de «Quisieras la opción de envio o colocarlo en nuestro taller?»
+    # preguntó «cuanto sale?». La respuesta era la misma pregunta, el filtro de repetidos la frenó y
+    # no le llegó nada. Decisión de Mateo: si el cliente preguntó algo, se le repite la pregunta.
+    a, _ = agente([AIMessage(PREGUNTA_MODALIDAD), AIMessage(PREGUNTA_MODALIDAD)])
+    a.responder("alfombras para un gol")
+
+    r = a.responder(pregunta)
+
+    assert _textos(r)[-1].startswith("Quisieras la opción de envio")
+    assert not r.detalle.get("repetido") and "humano" not in a.sesion.etiquetas

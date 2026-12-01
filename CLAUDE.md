@@ -67,7 +67,7 @@ El dueño de F7 probó el agente por WhatsApp el 21/11 (conversación 14 de Chat
 Otras correcciones de esa tanda:
 
 - El silencio después de «Envío» lo causaba `sin_pregunta_de_comparacion`, que borraba la aclaración «¿cuál de estas opciones corresponde a tu vehículo: 208 GT o 208?». Ahora saca solo la pregunta fija, y los filtros del texto final no tocan lo que deja dicho una herramienta (`corregir_lo_del_modelo`).
-- **Ráfagas de mensajes** (`web/webhook.py`, `canales/buffer.py`, `f7/produccion.py`): los lotes que esperan turno se contestan juntos, y una respuesta pensada antes de que llegara el mensaje siguiente no sale (como mucho dos descartes seguidos). Además el mismo mensaje no se manda dos veces dentro de 90 segundos.
+- **Ráfagas de mensajes** (`web/webhook.py`, `canales/buffer.py`, `f7/produccion.py`): los lotes que esperan turno se contestan juntos, y una respuesta pensada antes de que llegara el mensaje siguiente no sale (como mucho dos descartes seguidos). Además el mismo mensaje no se manda dos veces dentro de 90 segundos, salvo que el cliente haya preguntado algo: en la conversación 27 (30/11) «cuanto sale?» antes de elegir envío o taller quedó sin respuesta, porque la respuesta repetía la pregunta de modalidad. Decisión de Mateo: se le repite la pregunta (`pregunto` en `turno.py`).
 - Dirección, horario y link de ubicación salen cada uno en su mensaje.
 
 Verificado repitiendo las tres pruebas de la conversación 14 contra el modelo real, con los mismos mensajes y tiempos, en un servidor local con un Chatwoot de mentira. **Sin resolver, esperan a Mateo:** los videos y las fotos salen sin un texto que diga cuál es cuál (hace falta su frase), y la fila «PARTNER 2018» de TIPO TAPIZADO no tiene importes en la planilla.
