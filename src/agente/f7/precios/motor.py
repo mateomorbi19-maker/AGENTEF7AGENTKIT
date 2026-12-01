@@ -380,7 +380,7 @@ def configuracion(valor) -> str:
 
 MARCAS = {
     "volkswagen": "volkswagen", "vw": "volkswagen", "renault": "renault",
-    "peugeot": "peugeot", "citroen": "citroen", "fiat": "fiat", "ford": "ford",
+    "peugeot": "peugeot", "peugueot": "peugeot", "citroen": "citroen", "fiat": "fiat", "ford": "ford",
     "chevrolet": "chevrolet", "audi": "audi", "bmw": "bmw", "nissan": "nissan",
     "jeep": "jeep", "honda": "honda", "toyota": "toyota", "hyundai": "hyundai", "hyunday": "hyundai",
     "mitsubishi": "mitsubishi", "chery": "chery", "cherry": "chery",
@@ -538,8 +538,10 @@ def describir_modelo(valor) -> dict:
     # años. No se une ese alcance por OR con el rango del modelo solicitado.
     clausulas = _RX_CLAUSULAS.split(texto)
     tiene_anos = bool(_RX_TIENE_ANOS.search(texto))
-    estado = {"ambiguo": bool(_RX_ALTERNATIVAS.search(texto)) or (
-        tiene_anos and len([c for c in clausulas if _RX_LETRA.search(c)]) > 1)}
+    # Pedido de Mateo (1/12): «ALTERNATIVAS 13+» es otro año desde el que vale la fila, no una
+    # duda. Va aparte (`alternativas`) para que el año del cliente alcance para cotizarla.
+    por_alternativas = bool(_RX_ALTERNATIVAS.search(texto))
+    estado = {"ambiguo": tiene_anos and len([c for c in clausulas if _RX_LETRA.search(c)]) > 1}
     fronteras: list[int] = []
 
     # La API recibe año, no mes: en el año de una frontera mensual se pide confirmar.
@@ -584,7 +586,14 @@ def describir_modelo(valor) -> dict:
     texto = _RX_LISTA_ANOS.sub(lista_anos, texto)
 
     def ano_barra(m):
-        estado["ambiguo"] = True
+        # Pedido de Mateo (1/12): con el año alcanza para cotizar. «2015/6» son 2015 y 2016
+        # (tipo tapizado «RANGER 2015/6»). Antes era una descripción ambigua.
+        y = int(_RX_ANO.search(m.group(0)).group(0))
+        otro = y - y % 10 + int(m.group(0)[-1])
+        if otro <= y:
+            estado["ambiguo"] = True
+            return " "
+        rangos.extend({"min": a, "max": a} for a in (y, otro))
         return " "
     texto = _RX_ANO_BARRA_DIGITO.sub(ano_barra, texto)
 
@@ -636,7 +645,8 @@ def describir_modelo(valor) -> dict:
         return " "
     texto = _RX_ANO_SUELTO.sub(ano_suelto, texto)
     return {"marca": separado["marca"], "base": palabras(texto), "rangos": rangos,
-            "ambiguo": estado["ambiguo"], "fronterasMensuales": fronteras}
+            "ambiguo": estado["ambiguo"] or por_alternativas, "fronterasMensuales": fronteras,
+            "alternativas": por_alternativas and not estado["ambiguo"]}
 
 
 def contiene(texto: str, consulta: str) -> bool:
@@ -737,8 +747,13 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         return aclarar("Confirmá si necesitás espuma de asiento o de respaldo.",
                        [{"configuracion": "asiento"}, {"configuracion": "respaldo"}])
     busqueda = describir_modelo("CUBRE VOLANTE" if consulta["producto"] == "cubrevolante" else consulta.get("modelo"))
-    ano_modelo = (busqueda["rangos"][0]["min"] if len(busqueda["rangos"]) == 1
-                  and busqueda["rangos"][0]["min"] == busqueda["rangos"][0]["max"] else None)
+    ano_modelo = None
+    if len(busqueda["rangos"]) == 1:
+        # Pedido de Mateo (1/12): entre variantes decide el año. Si junto al modelo llegó un rango
+        # («Duster 2017+», «Suran 2017-2019»), vale como el año en que arranca. Un «hasta 2015»
+        # no dice el año.
+        unico = busqueda["rangos"][0]
+        ano_modelo = unico["min"] if unico["min"] > 1900 else None
     # Corrección del 20/11 (campaña de pruebas): si el año que dio el cliente no es el escrito en
     # el modelo (llegó «HILUX 2017», la variante de otra hoja, con anio 2020), vale el del
     # cliente. Antes se le pedía confirmar «el año escrito en el modelo», que él nunca escribió.
@@ -749,7 +764,7 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     # las filas vehiculos.buscar, que tolera cómo escribe la gente por WhatsApp. Desde
     # acá (años, configuración, variantes, precio) sigue el motor de n8n tal cual.
     from .vehiculos import (TEXTO_CONFUSION, TEXTO_SIN_MEDIDAS, cabina_dicha, cabina_sin_nombrar, misma_cabina,
-                            solo_cabina)
+                            nombra_la_cabeza, palabras_explicadas, sobrantes, solo_cabina)
     from .vehiculos import buscar as buscar_vehiculo
 
     # Prueba del 21/11 (R06, R40): la cabina que escribió el cliente, si la consulta no trae una.
@@ -815,17 +830,30 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
             return {**item, "estado": "no_encontrado", "motivo": motivo, "requiere_derivacion": "revision_especial"}
         return {**item, "estado": "no_encontrado", "motivo": motivo}
     candidatas = [filas[i] for i in hallado["indices"]]
+    # Pedido de Mateo (1/12): entre las variantes de un mismo modelo decide el año, sin preguntar
+    # cuál. Son variantes si todas explican las mismas palabras del cliente («208» y «208 GT»).
+    # «Corolla G12» y «T-Cross» para «Corolla Cross» no lo son: cada una explica una palabra
+    # distinta, son dos vehículos y ahí se sigue preguntando cuál.
+    mismo_modelo = not en_duda and len({palabras_explicadas(consulta.get("modelo"), row["modelo"], row.get("marca"))
+                                        for row in candidatas}) == 1
+    if mismo_modelo:
+        # Tampoco es una variante otro vehículo que solo comparte una palabra: si el cliente dijo
+        # «Raptor», «Ford F-150 Raptor» no es una variante de «Ford Raptor».
+        propias = [row for row in candidatas
+                   if nombra_la_cabeza(consulta.get("modelo"), row["modelo"], row.get("marca"))]
+        if propias and len(propias) < len(candidatas):
+            candidatas = propias
     todas_por_modelo = candidatas
     def rangos_de(row) -> list:
         """Los años que cubre la fila.
 
-        Regla de Mateo (25/11), solo para la hoja TIPO TAPIZADO: una fila con un año («Renegade
-        2013») vale desde ese año en adelante, hasta el año anterior al de la fila siguiente del
-        mismo vehículo (HILUX 2013 cubre 2013 a 2016 si existe HILUX 2017).
+        Regla de Mateo: una fila con un año suelto («Renegade 2013», «Tracker 2010») vale desde
+        ese año en adelante, hasta el año anterior al de la fila siguiente del mismo vehículo
+        (HILUX 2013 cubre 2013 a 2016 si existe HILUX 2017). El 25/11 la pidió para TIPO TAPIZADO
+        y el 1/12, para todos los productos. Los rangos escritos («2017-2019», «hasta 2015») quedan
+        como están.
         """
         rangos = describir_modelo(row["modelo"])["rangos"]
-        if consulta["producto"] != "tipo tapizado":
-            return rangos
         inicios = sorted({r["min"] for otra in todas_por_modelo for r in describir_modelo(otra["modelo"])["rangos"]})
         return [{**r, "max": next((i - 1 for i in inicios if i > r["min"]), 2100)} if r["min"] == r["max"] else r
                 for r in rangos]
@@ -897,13 +925,54 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     # Pedido de Mateo (30/11): con la doble cabina supuesta, si quedan variantes del mismo modelo
     # (HILUX CABINA DOBLE - 2005/2015 y HILUX 2026) y valen lo mismo, no hace falta elegir: se
     # cotiza. Si el precio cambia con el año, se pregunta el año, sin la lista de rótulos.
+    #
+    # Pedido de Mateo (1/12, conversación 14): vale para cualquier modelo con más de una fila, en
+    # todos los productos. No se le ofrece la lista («208 GT o 208?», «Peugeot 208 Generacion 1
+    # (2014-2020) ALTERNATIVAS 13+ o Peugeot 208 Generacion 2 2020+?»): lo único que se pregunta
+    # es el año. Con el año se cotiza la fila que arranca en ese año o antes («Tracker 2010» para
+    # una Tracker 2017 si la siguiente es «Tracker 2020»). Lo que el año no distingue, porque la
+    # planilla no trae años («208» y «208 GT»), se resuelve por la fila que el cliente nombró tal
+    # cual; si tampoco alcanza, pasa a una persona.
+    def mismo_precio(varias_filas) -> bool:
+        return len({json.dumps(_precios_para(row, grupo, modalidad), sort_keys=True) for row in varias_filas}) == 1
+
+    def distintas(varias_filas) -> bool:
+        return len({normal(row["modelo"]) for row in varias_filas}) > 1
+
+    def inicio(row):
+        """El año desde el que vale la fila para este cliente (None si la fila no trae años)."""
+        desde = [r["min"] for r in rangos_de(row) if not anio or r["min"] <= anio <= r["max"]]
+        return max(desde) if desde else None
+
+    def sobra(row) -> int:
+        neutras = frozenset(_ALFOMBRA_ENTERA | {"todos", "todas"}) if consulta["producto"] == "alfombra" else frozenset()
+        return sobrantes(consulta.get("modelo"), row["modelo"], row.get("marca"), detalle_cabina, neutras)
+
     colapsado = False
-    if supone_doble and len(candidatas) > 1 and not elegida:
-        if len({json.dumps(_precios_para(row, grupo, modalidad), sort_keys=True) for row in candidatas}) == 1:
-            candidatas = [next((r for r in candidatas if cabina_dicha(r["modelo"]) == "doble"), candidatas[0])]
+    # Si el cliente nombró las dos cabinas (dos vehículos), no se sabe cuál es de cuál: sigue como antes.
+    if distintas(candidatas) and not elegida and (mismo_modelo or supone_doble) and cabina_cliente != "ambas":
+        if anio and not mismo_precio(candidatas):
+            fechadas = [row for row in candidatas if inicio(row) is not None]
+            if fechadas:
+                # La fila con años que cubre el del cliente le gana a la que no dice años, y entre
+                # las que lo cubren, la que arrancó último (KANGOO 2015 + frente a KANGOO HASTA 2015).
+                tope = max(inicio(row) for row in fechadas)
+                candidatas = [row for row in fechadas if inicio(row) == tope]
+        if distintas(candidatas) and not mismo_precio(candidatas):
+            if not anio:
+                return aclarar(PREGUNTA_ANIO)
+            menos = min(sobra(row) for row in candidatas)
+            nombradas = [row for row in candidatas if sobra(row) == menos]
+            if distintas(nombradas) and not mismo_precio(nombradas):
+                return aclarar("Encontré más de una variante. Confirmá cuál corresponde a tu vehículo.",
+                               opciones(candidatas), derivar=True)
+            candidatas = nombradas
+        if distintas(candidatas):
+            # Valen lo mismo: no hace falta elegir. Se cotiza con la de doble cabina si se supuso
+            # la cabina, y si no con la más cercana a lo que dijo el cliente.
+            candidatas = [min(candidatas, key=lambda row: (
+                not (supone_doble and cabina_dicha(row["modelo"]) == "doble"), sobra(row)))]
             colapsado = True
-        elif not anio:
-            return aclarar(PREGUNTA_ANIO)
     if not any(grupo in row["grupos"] for row in candidatas):
         disponibles = list(dict.fromkeys(
             g for row in candidatas for g in js_claves(row["grupos"]) if row["grupos"][g]["precios"]))
@@ -935,10 +1004,10 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         return aclarar("No encontré una coincidencia exacta. Confirmá cuál de estas opciones corresponde.",
                        opciones(candidatas))
     descripcion = describir_modelo(elegido["row"]["modelo"])
-    if descripcion["ambiguo"]:
+    if descripcion["ambiguo"] and not descripcion["alternativas"] and not colapsado:
         return aclarar("La descripción de años está incompleta o es ambigua. Hay que confirmar la variante.",
                        opciones(candidatas))
-    if anio is not None and anio in descripcion["fronterasMensuales"] and not elegida:
+    if anio is not None and anio in descripcion["fronterasMensuales"] and not elegida and not colapsado:
         return aclarar("Hay más de una variante para ese año. Confirmá el mes o la versión del vehículo.",
                        opciones(candidatas))
     # Conversación 14 (24/11): una fila sin ningún importe (tipo tapizado «PARTNER 2018») no tiene
@@ -954,13 +1023,29 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     rotulo = (g["rotulo"] if g else None) or grupo
     result = {**item, "modelo": elegido["row"]["modelo"], "configuracion": rotulo, "precios": elegido["precios"],
               "fuentes": elegido["fuentes"], "estado": "cotizado" if elegido["precios"] else "sin_precio"}
-    de_la_fila = descripcion["rangos"][0]["min"] if len(descripcion["rangos"]) == 1 else None
-    if consulta["producto"] == "tipo tapizado" and anio and de_la_fila and de_la_fila != anio:
-        # La fila «Renegade 2013» cotiza una Renegade 2017: al cliente se le nombra con su año.
-        result["modelo_visible"] = js_str(elegido["row"]["modelo"]).replace(str(de_la_fila), str(anio), 1)
-    elif colapsado:
+    sueltos = [r["min"] for r in descripcion["rangos"] if r["min"] == r["max"]]
+    rotulo_fila = js_str(elegido["row"]["modelo"])
+    if colapsado and supone_doble:
         # Valía lo mismo para todos los años: se nombra sin los años de la fila («Hilux Cabina Doble»).
         result["modelo_visible"] = describir_modelo(elegido["row"]["modelo"])["base"]
+    elif colapsado:
+        # Varias filas del mismo modelo que valen lo mismo: se nombra como lo pidió el cliente,
+        # no con el rótulo de una de ellas («Peugeot 208 Generacion 2 2020+»).
+        pedido_como = " ".join(p.upper() if p.upper() in _SIGLAS else p for p in limpiar(consulta.get("modelo")).split())
+        marca_fila = separar_marca(rotulo_fila)["marca"]
+        if pedido_como and marca_fila and not separar_marca(pedido_como)["marca"]:
+            pedido_como = f"{marca_fila} {pedido_como}"  # la alfombra «para Peugeot 2008», no «para 2008»
+        result["modelo_visible"] = pedido_como or rotulo_fila
+    elif descripcion["alternativas"]:
+        # «Peugeot 208 Generacion 1 (2014-2020) ALTERNATIVAS 13+»: lo de «alternativas» es una nota.
+        corte = _RX_ALTERNATIVAS.search(normal(rotulo_fila))
+        result["modelo_visible"] = limpiar(rotulo_fila[:corte.start()] if corte else rotulo_fila) or rotulo_fila
+    elif anio and sueltos and len(sueltos) == len(descripcion["rangos"]) and anio not in sueltos:
+        # La fila «Renegade 2013» cotiza una Renegade 2017: al cliente se le nombra con su año
+        # (desde el 1/12, en todos los productos). «2005/2015» también queda en el año del cliente.
+        lista = _RX_LISTA_ANOS.search(rotulo_fila) or _RX_ANO_BARRA_DIGITO.search(rotulo_fila)
+        result["modelo_visible"] = (rotulo_fila[:lista.start()] + str(anio) + rotulo_fila[lista.end():] if lista
+                                    else rotulo_fila.replace(str(sueltos[0]), str(anio), 1))
     if result["estado"] == "sin_precio":
         result["motivo"] = "La lista no tiene un precio numérico disponible para esta configuración y modalidad."
         result["requiere_derivacion"] = "revision_especial"  # Corrección del 20/11: pasa a una persona

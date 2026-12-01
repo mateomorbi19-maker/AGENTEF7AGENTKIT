@@ -1212,7 +1212,19 @@ PLANILLA_208 = [{"title": "Fundas a medida", "sheetId": 877828453, "values": [
     ["208", 140000, 150000, 80000, 90000],
     ["208 GT", 160000, 170000, 90000, 95000]]}]
 FUNDAS_208 = {"consultas": [{"producto": "fundas", "modelo": "208"}], "tipo_solicitud": "consulta"}
-ACLARACION_208 = "Para fundas, cuál de estas opciones corresponde a tu vehículo: 208 o 208 GT?"
+# Pedido de Mateo del 1/12 (otra prueba en la conversación 14): entre «208» y «208 GT» ya no se
+# ofrece la lista («…cuál de estas opciones corresponde a tu vehículo: 208 o 208 GT?»). Lo único
+# que se pregunta es el año.
+ANIO_DE_TU_VEHICULO = "De qué año es tu vehículo?"
+# La lista queda para cuando son dos vehículos distintos, y el filtro tampoco la puede borrar.
+PLANILLA_CROSS = [{"title": "Fundas a medida", "sheetId": 877828453, "values": [
+    ["TOYOTA"],
+    ["Marca y Modelo de vehículo", "Juego completo (5 plazas)", "", "2 ASIENTOS INDIVIDUALES", ""],
+    ["", "EFECTIVO", "TRANF", "EFECTIVO", "TRANF"],
+    ["COROLLA", 140000, 150000, 80000, 90000],
+    ["T-CROSS", 160000, 170000, 90000, 95000]]}]
+FUNDAS_CROSS = {"consultas": [{"producto": "fundas", "modelo": "Corolla Cross"}], "tipo_solicitud": "consulta"}
+ACLARACION_CROSS = "Para fundas, cuál de estas opciones corresponde a tu vehículo: COROLLA o T-CROSS?"
 
 
 def agente_con(planilla, respuestas):
@@ -1221,19 +1233,47 @@ def agente_con(planilla, respuestas):
     return AgenteF7(modelo, leer_hojas=leer), modelo
 
 
-@pytest.mark.parametrize("del_modelo", ["", "Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: 208 o 208 GT?"])
-def test_la_aclaracion_de_precios_le_llega_al_cliente_que_solo_dijo_funda(del_modelo):
-    a, _ = agente_con(PLANILLA_208, [
+@pytest.mark.parametrize("planilla, cliente, pedido, del_modelo, esperado", [
+    (PLANILLA_208, "Funda para 208", FUNDAS_208, "", ANIO_DE_TU_VEHICULO),
+    (PLANILLA_208, "Funda para 208", FUNDAS_208, ANIO_DE_TU_VEHICULO, ANIO_DE_TU_VEHICULO),
+    (PLANILLA_CROSS, "Funda para corolla cross", FUNDAS_CROSS, "", ACLARACION_CROSS),
+    (PLANILLA_CROSS, "Funda para corolla cross", FUNDAS_CROSS,
+     "Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: COROLLA o T-CROSS?", ACLARACION_CROSS),
+])
+def test_la_aclaracion_de_precios_le_llega_al_cliente_que_solo_dijo_funda(planilla, cliente, pedido, del_modelo,
+                                                                          esperado):
+    a, _ = agente_con(planilla, [
         AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
-        llamada("buscar_precio", "pedido", FUNDAS_208), AIMessage(del_modelo),
+        llamada("buscar_precio", "pedido", pedido), AIMessage(del_modelo),
     ])
-    a.responder("Funda para 208")
+    a.responder(cliente)
 
     r = a.responder("Envío")
 
     assert r.error is None, r.error
     assert r.detalle["comparacion_permitida"] is False and r.detalle["modalidad"] == "envio"
-    assert [(g.tipo, g.texto) for g in r.globos] == [("texto", ACLARACION_208)]
+    assert [(g.tipo, g.texto) for g in r.globos] == [("texto", esperado)]
+    assert "humano" not in a.sesion.etiquetas
+
+
+def test_con_el_208_pregunta_el_anio_y_con_el_anio_cotiza():
+    # Conversación 14 (1/12): «fundas para 208» → «Para fundas, cuál de estas opciones corresponde
+    # a tu vehículo: 208 GT o 208?». Ahora pregunta el año y, con la respuesta, cotiza el 208.
+    con_anio = {"consultas": [{"producto": "fundas", "modelo": "208", "anio": 2019}], "tipo_solicitud": "consulta"}
+    a, _ = agente_con(PLANILLA_208, [
+        AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
+        llamada("buscar_precio", "pedido", FUNDAS_208), AIMessage(""),
+        llamada("buscar_precio", "pedido", con_anio), AIMessage(""),
+    ])
+    a.responder("Funda para 208")
+    pregunta = a.responder("Envío")
+    assert _textos(pregunta) == [ANIO_DE_TU_VEHICULO]
+
+    r = a.responder("2019")
+
+    assert r.error is None, r.error
+    cotizaciones = [g.texto for g in r.globos if g.tipo == "cotizacion"]
+    assert len(cotizaciones) == 1 and "$150.000" in cotizaciones[0] and _textos(r) == []
     assert "humano" not in a.sesion.etiquetas
 
 

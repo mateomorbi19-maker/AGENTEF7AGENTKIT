@@ -418,6 +418,57 @@ def _fila(rotulo: str, marca_seccion: str | None, con_marcas: bool) -> dict:
     return {"marca": marca, "modelo": modelo, "extras": extras, "cabinas": _cabinas(tokens(rotulo))}
 
 
+# Palabras de la fila que solo acompañan a los años: no cuentan como «algo que el cliente no dijo».
+_NOTAS_DE_ANIOS = frozenset({
+    "hasta", "desde", "actual", "adelante", "en", "y", "de", "del", "al", "enero", "febrero", "marzo", "abril", "mayo",
+    "junio", "julio", "agosto", "septiembre", "setiembre", "octubre", "noviembre", "diciembre",
+})
+
+
+def sobrantes(modelo, rotulo, marca_seccion=None, detalle=None, neutras=frozenset()) -> int:
+    """Cuántas palabras de la fila no dijo el cliente, del modelo o de la versión. 0: la nombró tal cual.
+
+    Pedido de Mateo (1/12, conversación 14): entre variantes que el año no distingue («208» y
+    «208 GT») se cotiza la que el cliente nombró, sin ofrecerle la lista. `neutras` son palabras
+    que para ese producto no distinguen nada (en alfombra, «habitáculo»).
+    """
+    info = _fila(str(rotulo or ""), marca_seccion, True)
+    _, consulta, extras = _limpiar_consulta(str(modelo or ""), True)
+    dichas = set(extras) | set(tokens(detalle))
+    explicadas = _alinear(consulta, info["modelo"])[1] if consulta and info["modelo"] else set()
+    resto = [t for j, t in enumerate(info["modelo"]) if j not in explicadas]
+    resto += [t for t in info["extras"] if t not in dichas]
+    return sum(1 for t in resto if t not in neutras and t not in _NOTAS_DE_ANIOS)
+
+
+def palabras_explicadas(modelo, rotulo, marca_seccion=None) -> frozenset[int]:
+    """Qué palabras de lo que dijo el cliente explica la fila (por posición).
+
+    Dos filas son variantes del mismo modelo si explican las mismas: «208» y «208 GT» explican
+    «208». «Corolla G12» y «T-Cross» no lo son para «Corolla Cross»: cada una explica una palabra
+    distinta, son dos vehículos.
+    """
+    info = _fila(str(rotulo or ""), marca_seccion, True)
+    _, consulta, _ = _limpiar_consulta(str(modelo or ""), True)
+    if not consulta or not info["modelo"]:
+        return frozenset()
+    # Un número que puede ser el año («compass 16», «eco sport 05») no nombra el modelo.
+    hay_otras = len(consulta) > 1
+    return frozenset(i for i in _alinear(consulta, info["modelo"])[0] if not _puede_ser_ano(consulta[i], hay_otras))
+
+
+def nombra_la_cabeza(modelo, rotulo, marca_seccion=None) -> bool:
+    """¿Lo que dijo el cliente explica la primera palabra del nombre de la fila?
+
+    «Raptor» nombra «Ford Raptor 2023+», pero no «Ford F-150 Raptor 2020 +»: ese es otro vehículo.
+    """
+    info = _fila(str(rotulo or ""), marca_seccion, True)
+    _, consulta, _ = _limpiar_consulta(str(modelo or ""), True)
+    if not consulta or not info["modelo"]:
+        return True
+    return 0 in _alinear(consulta, info["modelo"])[1]
+
+
 def _unidades(lista: list[str]) -> list[tuple[str, tuple[int, ...]]]:
     """Cada palabra sola y las uniones de 2 y 3 seguidas (t cross = tcross, eco sport = ecosport).
 
