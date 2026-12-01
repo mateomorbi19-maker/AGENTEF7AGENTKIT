@@ -372,6 +372,11 @@ def solo_cabina(detalle) -> bool:
     return bool(_cabinas(dicho)) and all(t in _CABINA or t in ("simple", "doble") for t in dicho)
 
 
+def cabinas_nombradas(texto) -> frozenset[str]:
+    """Las cabinas que nombra un texto: simple, doble, las dos o ninguna."""
+    return _cabinas(tokens(texto))
+
+
 def cabina_dicha(texto) -> str | None:
     """«simple» o «doble» si el texto nombra una sola cabina; None si no nombra ninguna o nombra las dos."""
     dichas = _cabinas(tokens(texto))

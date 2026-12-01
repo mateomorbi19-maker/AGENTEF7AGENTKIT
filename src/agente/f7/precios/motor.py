@@ -693,6 +693,23 @@ PREGUNTA_ANIO = "De qué año es tu vehículo?"
 _SIN_CONFIGURACION = {"unidad", "unidades", "un", "una", "1"}
 
 
+def _sin_cabina(rotulo) -> str:
+    """El modelo sin marca, años ni cabina: «HILUX CABINA DOBLE - 2005/2015» y «HILUX 2026» son «hilux»."""
+    return " ".join(p for p in describir_modelo(rotulo)["base"].split()
+                    if p not in ("cabina", "cabinas", "cab", "doble", "simple"))
+
+
+def _precios_para(row: dict, grupo: str, modalidad: str) -> dict:
+    """Los precios que se cotizarían con esa fila (los mismos pasos que más abajo en resolver)."""
+    g = row["grupos"].get(grupo)
+    precios = dict((g["precios"] if g else None) or {})
+    if modalidad == "envio":
+        precios.pop("efectivo", None)
+    if "transferencia" in precios:
+        precios["cuotas"] = precios["transferencia"]
+    return precios
+
+
 def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), cabina_cliente=None) -> dict:
     # `ofrecidas` (corrección del 20/11): las opciones que la herramienta ya le ofreció al cliente
     # en turnos anteriores de la conversación, como las devuelve clave_opcion.
@@ -747,8 +764,30 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         return cabina_sin_nombrar(row["modelo"], consulta.get("modelo"), detalle_cabina)
 
     # Corrección del 20/11 (campaña de pruebas): la configuración va aparte, por si nombra la cabina.
-    hallado = buscar_vehiculo("CUBRE VOLANTE" if consulta["producto"] == "cubrevolante" else consulta.get("modelo"),
-                              filas, detalle_cabina)
+    modelo_buscado = "CUBRE VOLANTE" if consulta["producto"] == "cubrevolante" else consulta.get("modelo")
+    hallado = buscar_vehiculo(modelo_buscado, filas, detalle_cabina)
+
+    # Pedido de Mateo (30/11, conversación 27): si el cliente no dice «cabina simple», se cotiza
+    # como doble cabina, en todas las hojas. Antes se le ofrecían todas las variantes con los
+    # rótulos de la planilla («HILUX CABINA DOBLE - 2005/2015 o HILUX 2026 o HILUX CABINA SIMPLE»).
+    # La fila que no nombra la cabina es la de doble cabina (la planilla solo aclara la simple).
+    # Si de ese modelo solo hay filas de cabina simple (alfombra de Saveiro), sigue como antes.
+    # «ambas»: el cliente nombró las dos cabinas (dos vehículos); no se sabe cuál es de cuál.
+    nombro_cabina = bool(cabina_dicha(f"{consulta.get('modelo') or ''} cabina")
+                         or cabina_dicha(consulta.get("configuracion"))
+                         or cabina_cliente in ("simple", "doble", "ambas"))
+    supone_doble = False
+    if not nombro_cabina and consulta["producto"] not in ("otros", "cubrevolante"):
+        con_doble = f"{consulta.get('configuracion') or ''} cabina doble".strip()
+        doble = buscar_vehiculo(modelo_buscado, filas, con_doble)
+        if doble["estado"] == "candidatas" and doble["indices"] and (
+                set(doble["indices"]) != set(hallado["indices"]) or hallado["estado"] != "candidatas"):
+            familias = {_sin_cabina(filas[i]["modelo"]) for i in doble["indices"]}
+            sin_cabina = [i for i in hallado["indices"] if i not in doble["indices"]
+                          and not cabina_dicha(filas[i]["modelo"]) and _sin_cabina(filas[i]["modelo"]) in familias]
+            hallado = {"estado": "candidatas", "indices": doble["indices"] + sin_cabina}
+            detalle_cabina = con_doble
+            supone_doble = True
     # Corrección del 20/11 (campaña de pruebas): con opciones y el año dado, primero decide el año.
     en_duda = hallado["estado"] == "opciones" and bool(hallado["indices"])
     if not en_duda and (hallado["estado"] != "candidatas" or not hallado["indices"]):
@@ -855,6 +894,16 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
             return aclarar("La configuración indicada necesita confirmación para este producto.",
                            opciones(candidatas), derivar=True)
         candidatas = filtradas
+    # Pedido de Mateo (30/11): con la doble cabina supuesta, si quedan variantes del mismo modelo
+    # (HILUX CABINA DOBLE - 2005/2015 y HILUX 2026) y valen lo mismo, no hace falta elegir: se
+    # cotiza. Si el precio cambia con el año, se pregunta el año, sin la lista de rótulos.
+    colapsado = False
+    if supone_doble and len(candidatas) > 1 and not elegida:
+        if len({json.dumps(_precios_para(row, grupo, modalidad), sort_keys=True) for row in candidatas}) == 1:
+            candidatas = [next((r for r in candidatas if cabina_dicha(r["modelo"]) == "doble"), candidatas[0])]
+            colapsado = True
+        elif not anio:
+            return aclarar(PREGUNTA_ANIO)
     if not any(grupo in row["grupos"] for row in candidatas):
         disponibles = list(dict.fromkeys(
             g for row in candidatas for g in js_claves(row["grupos"]) if row["grupos"][g]["precios"]))
@@ -895,7 +944,7 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     # Conversación 14 (24/11): una fila sin ningún importe (tipo tapizado «PARTNER 2018») no tiene
     # nada para cotizar con ningún año. No se pregunta el año: sigue hasta «sin precio», que pasa
     # a una persona. Antes se preguntaba y, con la respuesta, la conversación pasaba igual.
-    if not anio and descripcion["rangos"] and not elegida and elegido["precios"]:
+    if not anio and descripcion["rangos"] and not elegida and elegido["precios"] and not colapsado:
         return aclarar(PREGUNTA_ANIO, opciones(candidatas))
     plazas_fila = _RX_PLAZAS.search(palabras(elegido["row"]["modelo"]))
     if es_asiento and grupo == "5 plazas" and plazas_fila and int(plazas_fila.group(1)) != 5:
@@ -909,6 +958,9 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     if consulta["producto"] == "tipo tapizado" and anio and de_la_fila and de_la_fila != anio:
         # La fila «Renegade 2013» cotiza una Renegade 2017: al cliente se le nombra con su año.
         result["modelo_visible"] = js_str(elegido["row"]["modelo"]).replace(str(de_la_fila), str(anio), 1)
+    elif colapsado:
+        # Valía lo mismo para todos los años: se nombra sin los años de la fila («Hilux Cabina Doble»).
+        result["modelo_visible"] = describir_modelo(elegido["row"]["modelo"])["base"]
     if result["estado"] == "sin_precio":
         result["motivo"] = "La lista no tiene un precio numérico disponible para esta configuración y modalidad."
         result["requiere_derivacion"] = "revision_especial"  # Corrección del 20/11: pasa a una persona

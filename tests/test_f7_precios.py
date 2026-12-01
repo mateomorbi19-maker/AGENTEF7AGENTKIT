@@ -989,11 +989,13 @@ def test_saveiro_cabina_simple_no_cotiza_la_doble_cabina():
     {"producto": "fundas", "modelo": "Saveiro"},
     {"producto": "fundas", "modelo": "Saveiro", "anio": 1997},
 ])
-def test_saveiro_a_secas_ofrece_las_dos_variantes(consulta):
+def test_saveiro_a_secas_se_cotiza_como_doble_cabina(consulta):
+    # Pedido de Mateo del 30/11: sin «cabina simple», se cotiza la doble cabina (antes se
+    # ofrecían «Saveiro DOBLE CABINA o Saveiro cross»).
     r, ctx = campana([consulta])
-    assert ctx.sesion.salientes == [] and "requiere_derivacion" not in r
-    assert r["continuacion_obligatoria"] == ("Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: "
-                                             "Saveiro DOBLE CABINA o Saveiro cross?")
+    assert "requiere_derivacion" not in r
+    assert textos(ctx) == ["El juego completo de fundas a medida para Saveiro Doble Cabina (5 plazas) sale "
+                           "$155.000 por transferencia."]
 
 
 @pytest.mark.parametrize("modelo, texto", [
@@ -1021,10 +1023,9 @@ def test_en_alfombra_la_cabina_llega_en_la_configuracion():
         ["Toyota", "Toyota Hilux Cabina Doble", 50000, 55000]]}
     item = item_de(hoja, {"producto": "alfombra", "modelo": "Hilux", "configuracion": "cabina simple"})
     assert (item["estado"], item["modelo"]) == ("cotizado", "Toyota Hilux Cabina Simple")
-    # Sin nombrar la cabina, se ofrecen las dos.
+    # Sin nombrar la cabina, es la doble cabina (pedido de Mateo del 30/11).
     item = item_de(hoja, {"producto": "alfombra", "modelo": "Hilux"})
-    assert item["estado"] == "requiere_aclaracion"
-    assert item["opciones"] == [{"modelo": "Toyota Hilux Cabina Simple"}, {"modelo": "Toyota Hilux Cabina Doble"}]
+    assert (item["estado"], item["modelo"]) == ("cotizado", "Toyota Hilux Cabina Doble")
 
 
 def test_en_alfombra_la_cabina_coincide_aunque_la_planilla_la_escriba_al_reves():
@@ -1084,15 +1085,30 @@ def test_hilux_del_anio_de_la_fila_general_es_esa_fila():
                            "transferencia."]
 
 
-@pytest.mark.parametrize("anio, ofrece", [
-    (None, "HILUX CABINA DOBLE - 2005/2015 o HILUX 2026 o HILUX CABINA SIMPLE"),
-    # 2015 lo cubre la doble cabina, pero el cliente no dijo la cabina: la simple sigue en pie.
-    (2015, "HILUX CABINA DOBLE - 2005/2015 o HILUX CABINA SIMPLE"),
-])
-def test_hilux_sin_decidir_la_cabina_se_pregunta(anio, ofrece):
-    r, _ = campana([{"producto": "fundas", "modelo": "Hilux", **({"anio": anio} if anio else {})}])
-    assert "requiere_derivacion" not in r
-    assert r["continuacion_obligatoria"] == f"Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: {ofrece}?"
+def test_hilux_sin_nombrar_la_cabina_es_la_doble_cabina():
+    # Pedido de Mateo del 30/11 (conversación 27): antes se ofrecían «HILUX CABINA DOBLE -
+    # 2005/2015 o HILUX 2026 o HILUX CABINA SIMPLE». La cabina simple ya no se ofrece.
+    # Acá la doble cabina vieja y la 2026 valen distinto: se pregunta el año, sin la lista.
+    r, ctx = campana([{"producto": "fundas", "modelo": "Hilux"}])
+    assert "requiere_derivacion" not in r and textos(ctx) == []
+    assert r["continuacion_obligatoria"] == "De qué año es tu vehículo?"
+    # Con el año, es la doble cabina de ese año.
+    r, ctx = campana([{"producto": "fundas", "modelo": "Hilux", "anio": 2015}])
+    assert r["estado"] == "cotizado" and r["items"][0]["modelo"] == "HILUX CABINA DOBLE - 2005/2015"
+
+
+def test_variantes_de_doble_cabina_que_valen_lo_mismo_se_cotizan_sin_preguntar():
+    # Como en la planilla real: «HILUX CABINA DOBLE - 2005/2015» y «HILUX 2026» con el mismo precio.
+    hoja = {"title": "Fundas a medida", "sheetId": 877828453, "values": [
+        ["TOYOTA"], _ENC[:3], _MEDIOS[:3],
+        ["HILUX CABINA DOBLE - 2005/2015", 100000, 110000],
+        ["HILUX 2026", 100000, 110000],
+        ["HILUX CABINA SIMPLE", 90000, 95000]]}
+    item = item_de(hoja, {"producto": "fundas", "modelo": "Hilux"})
+    assert (item["estado"], item["modelo"]) == ("cotizado", "HILUX CABINA DOBLE - 2005/2015")
+    assert item["modelo_visible"] == "hilux cabina doble"  # sin los años de la fila
+    item = item_de(hoja, {"producto": "fundas", "modelo": "Hilux cabina simple"})
+    assert (item["estado"], item["modelo"]) == ("cotizado", "HILUX CABINA SIMPLE")
 
 
 HOJA_HILUX = {"title": "Fundas a medida", "sheetId": 877828453, "values": [
@@ -1101,11 +1117,10 @@ HOJA_HILUX = {"title": "Fundas a medida", "sheetId": 877828453, "values": [
     ["HILUX 2005-2015", 200000, 220000]]}
 
 
-def test_una_fila_de_cabina_que_el_cliente_no_nombro_no_se_elige_sola():
-    # 2020 solo lo cubre la doble cabina. No se cotiza por descarte: se le confirma.
+def test_sin_nombrar_la_cabina_se_cotiza_la_doble_cabina_del_anio():
+    # Pedido de Mateo del 30/11: sin «cabina simple», la fila de doble cabina se cotiza.
     item = item_de(HOJA_HILUX, {"producto": "fundas", "modelo": "Hilux", "anio": 2020})
-    assert item["estado"] == "requiere_aclaracion" and "requiere_derivacion" not in item
-    assert item["opciones"] == [{"modelo": "HILUX CABINA DOBLE 2016+"}]
+    assert (item["estado"], item["modelo"]) == ("cotizado", "HILUX CABINA DOBLE 2016+")
     item = item_de(HOJA_HILUX, {"producto": "fundas", "modelo": "Hilux doble cabina", "anio": 2020})
     assert (item["estado"], item["modelo"]) == ("cotizado", "HILUX CABINA DOBLE 2016+")
     item = item_de(HOJA_HILUX, {"producto": "fundas", "modelo": "Hilux", "anio": 2010})
@@ -1121,9 +1136,9 @@ HOJA_S10 = {"title": "Fundas a medida", "sheetId": 877828453, "values": [
 def test_la_cabina_sin_anios_no_absorbe_el_anio_que_la_otra_no_cubre():
     item = item_de(HOJA_S10, {"producto": "fundas", "modelo": "S10", "anio": 2008})
     assert item["motivo"] == ANIO_NO_CUBIERTO and item["requiere_derivacion"] == "revision_especial"
-    # Si el año no descarta ninguna, se pregunta la cabina; si la nombra, es esa.
+    # Sin nombrar la cabina es la doble cabina (pedido de Mateo del 30/11); si la nombra, es esa.
     item = item_de(HOJA_S10, {"producto": "fundas", "modelo": "S10", "anio": 2015})
-    assert item["opciones"] == [{"modelo": "S-10 ( CABINA SIMPLE )"}, {"modelo": "S-10 ( CABINA DOBLE ) 2012+"}]
+    assert (item["estado"], item["modelo"]) == ("cotizado", "S-10 ( CABINA DOBLE ) 2012+")
     item = item_de(HOJA_S10, {"producto": "fundas", "modelo": "S10 cabina simple", "anio": 2008})
     assert (item["estado"], item["modelo"]) == ("cotizado", "S-10 ( CABINA SIMPLE )")
 
@@ -1180,12 +1195,10 @@ def test_el_nombre_exacto_vale_con_o_sin_la_marca(primero, despues, texto):
     assert textos(ctx) == [texto]
 
 
-def test_en_alfombra_la_opcion_elegida_trae_la_marca_en_el_nombre():
-    sesion = SesionLocal(conversation_id=7)
-    r, _ = campana([{"producto": "alfombra", "modelo": "Ranger", "anio": 2015}], sesion)
-    assert r["continuacion_obligatoria"] == ("Para alfombra, ¿cuál de estas opciones corresponde a tu vehículo: "
-                                             "Ford Ranger Cabina Simple 2012 + o Ford Ranger 2012 hasta 2022?")
-    _, ctx = campana([{"producto": "alfombra", "modelo": "Ranger 2012 hasta 2022", "anio": 2015}], sesion)
+def test_en_alfombra_ranger_sin_cabina_es_la_de_doble_cabina():
+    # Pedido de Mateo del 30/11: antes se ofrecía «Ford Ranger Cabina Simple 2012 + o Ford Ranger
+    # 2012 hasta 2022». La fila que no nombra la cabina es la de doble cabina: se cotiza.
+    _, ctx = campana([{"producto": "alfombra", "modelo": "Ranger", "anio": 2015}])
     assert textos(ctx) == ["La alfombra termoformada para Ford Ranger 2012 hasta 2022 sale $55.000 por "
                            "transferencia."]
 
@@ -1751,8 +1764,6 @@ PENDIENTE = "pendiente de confirmaci"
 ABONOS_ENVIO = ("Abonando en transferencia tenes un 10% de descuento realizando una seña en el encargo y el restante "
                 "previo a su envio.(abonas en dos partes)\n\nTambién podes abonar en 3 cuotas sin interés los días "
                 "miércoles y sábado en el precio indicado")
-OPCIONES_HILUX = ("Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: HILUX CABINA DOBLE - 2005/2015 o "
-                  "HILUX 2026 o HILUX CABINA SIMPLE?")
 ANIO_DEL_VEHICULO = "De qué año es tu vehículo?"
 
 
@@ -1884,7 +1895,9 @@ def test_con_envio_si_un_vehiculo_tiene_que_elegir_la_variante_se_cotiza_el_otro
     assert globos(ctx) == [("cotizacion", "El juego completo de fundas en cuero automotor y a medida tiene un valor de "
                                           "$199.000 para tu Renegade en el diseño y color que elijas.\n\n" + ABONOS_ENVIO)]
     assert r["estado"] == "parcial" and r["cotizacion_enviada"] is True and "requiere_derivacion" not in r
-    assert r["continuacion_obligatoria"] == OPCIONES_HILUX  # la aclaración de variantes queda como estaba
+    # Pedido de Mateo del 30/11: la Hilux es doble cabina; como la vieja y la 2026 valen distinto
+    # en esta hoja, se pregunta el año (antes, la lista de las tres variantes).
+    assert r["continuacion_obligatoria"] == "De qué año es tu Hilux?"
 
 
 def test_si_el_cliente_pide_otra_vez_el_precio_vuelven_a_salir_todos_los_mensajes():
@@ -2170,7 +2183,7 @@ def test_la_pregunta_por_el_anio_tampoco_se_repite_dos_turnos_seguidos():
 def test_si_varios_necesitan_una_aclaracion_se_pregunta_de_a_una():
     r, ctx = conv14([{"producto": "fundas", "modelo": "Hilux"}, {"producto": "tipo tapizado", "modelo": "Renegade"}],
                     modalidad="caba")
-    assert ctx.sesion.salientes == [] and r["continuacion_obligatoria"] == OPCIONES_HILUX
+    assert ctx.sesion.salientes == [] and r["continuacion_obligatoria"] == "De qué año es tu Hilux?"
 
 
 # --- Una fila sin importes pasa a una persona sin preguntar el año ----------------------------

@@ -42,7 +42,7 @@ from .descripcion import DESCRIPCION_BUSCAR_PRECIO, DESCRIPCION_PEDIDO_BUSCAR_PR
 from .motor import (_rx, clave_opcion, cotizar, es_entero_seguro, js_trim, normal, normalizar_entrada,
                     solo_taller, trabajo_sin_butacas)
 from .salida_agente import derivar_en_vez_de_repetir, opciones_ofrecidas, resumir_para_agente
-from .vehiculos import cabina_dicha
+from .vehiculos import cabina_dicha, cabinas_nombradas
 
 NOMBRE = "buscar_precio"
 ARGUMENTO = "pedido"
@@ -121,9 +121,12 @@ def _cabina_del_turno(texto) -> str | None:
     """Prueba del 21/11 (R06, R40): la cabina que escribió el cliente en este turno.
 
     «Es 2020 doble cabina» y el modelo consultó solo el año: se volvía a preguntar entre la común
-    y la cabina simple. Si el cliente nombra las dos cabinas (dos vehículos), no vale ninguna.
+    y la cabina simple. Si el cliente nombra las dos cabinas (dos vehículos), no vale ninguna: devuelve
+    «ambas», para que tampoco se suponga la doble cabina (pedido de Mateo del 30/11).
     """
-    return cabina_dicha(texto) if isinstance(texto, str) else None
+    if not isinstance(texto, str):
+        return None
+    return cabina_dicha(texto) or ("ambas" if len(cabinas_nombradas(texto)) > 1 else None)
 
 
 def _solo_taller(pedido) -> bool:
