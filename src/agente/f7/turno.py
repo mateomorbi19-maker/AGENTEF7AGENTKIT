@@ -34,6 +34,7 @@ from .local import ContextoTurno, Globo, SesionLocal
 from .modalidad import preparar_estado
 from .partir import partir_respuesta_f7, separar_frases
 from .precios import herramienta as precios
+from .precios import promo
 from .prompt import (
     RUTA_PROMPT,
     catalogo_del_guion,
@@ -430,6 +431,13 @@ class AgenteF7:
                 if "tipo tapizado" in _plano(estado["material_pendiente"] or "") else None
             ),
         )
+        # Decisión de Mateo del 1/12 (promo de diciembre): la respuesta a la pregunta con que cierra la
+        # cotización la resuelve el código, sin el modelo. Elegir cómo pagar o encargar pasa a Candela;
+        # querer visitar el taller trae la dirección, el horario y el link del guion.
+        respuesta = promo.respuesta_a_la_pregunta(texto, precios.ultima_cotizacion_aceptada(sesion))
+        if respuesta:
+            return self._responder_a_la_promo(respuesta, texto, contexto, bloques, detalle, resultado)
+
         pasos: list = []
         herramientas = crear_herramientas(contexto, pasos, leer_hojas=self.leer_hojas)
         por_nombre = {h.name: h for h in herramientas}
@@ -664,6 +672,23 @@ class AgenteF7:
                     "El control de salida no dejó texto para mandar "
                     f"(motivo: {detalle['control']['final']['motivo']})."
                 )
+        return resultado()
+
+    def _responder_a_la_promo(self, respuesta, texto, contexto, bloques, detalle, resultado) -> ResultadoTurno:
+        """Contesta la pregunta de la promo de diciembre sin el modelo (decisión de Mateo del 1/12)."""
+        detalle["respuesta_a_la_promo"] = respuesta
+        dicho = ""
+        if respuesta == "pagar":
+            detalle["derivacion_por_promo"] = {
+                "motivo": "avance_compra", "resultado": derivacion.ejecutar("avance_compra", contexto)}
+        else:
+            frases = [frase for _, frase in frases_de_ubicacion_y_horario(bloques)]
+            for frase in frases:
+                for parte in partir_respuesta_f7(frase):
+                    self.sesion.mandar("texto", parte)
+            dicho = "\n\n".join(frases)
+        self.memoria.append(("human", texto))
+        self.memoria.append(("ai", dicho))
         return resultado()
 
     def _frases_fijas_que_faltan(self, texto: str, bloques: dict, sesion) -> list[str]:

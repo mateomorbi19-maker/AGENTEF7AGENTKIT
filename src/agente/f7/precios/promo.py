@@ -1,0 +1,137 @@
+"""Promoción de diciembre de 2026. Pedido de Mateo del 1/12/2026.
+
+Los dueños de F7 armaron una copia de la lista de precios con los valores promocionales, que vale
+hasta el 31 de diciembre. Hasta ese día inclusive, en hora de Argentina:
+
+- buscar_precio lee esa planilla en vez de la oficial (`planilla.planilla_vigente`);
+- el juego completo de fundas a medida y de tipo tapizado se cotiza con los textos de Mateo que
+  están abajo, tal cual, y termina con la pregunta de su modalidad (`motor.mensajes`);
+- el prompt del turno avisa la promo (`prompt.ensamblar_prompt`).
+
+Desde el 1/1/2027 a las 0 h vuelve todo solo: la planilla oficial y los textos de siempre.
+
+Los importes no están acá: salen de la planilla. En el taller el valor es el de la columna
+EFECTIVO y con envío el de TRANSFERENCIA. La cuota de «3 cuotas de $X» es la columna CREDITO (el
+total en 3 cuotas) dividida por 3 y redondeada para arriba: así dan los $142.451 y $211.468 de los
+textos de Mateo.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import unicodedata
+
+ARGENTINA = dt.timezone(dt.timedelta(hours=-3))
+# El primer instante sin promo: el 1/1/2027 a las 0 h de Argentina.
+FIN = dt.datetime(2027, 1, 1, tzinfo=ARGENTINA)
+# La copia de la lista con los valores de diciembre (misma forma que la oficial).
+SHEET_ID = "1Dt6udq6u6O3mt4A7yj1CvkqYvcQkusWlqCn7P2Vn8gY"
+
+
+def ahora() -> dt.datetime:
+    """La hora actual. Las pruebas la reemplazan."""
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def vigente() -> bool:
+    """¿Rige la promoción de diciembre en este momento?"""
+    return ahora() < FIN
+
+
+# Los textos de Mateo del 1/12, tal cual (también «miércoles , viernes» y las dos formas de
+# «HASTA 31»). {vehiculo} queda vacío con un solo vehículo; con varios es « para tu Hilux».
+FUNDAS_TALLER = (
+    "El juego completo de fundas en cuero automotor y a medida tiene un valor de {importe}{vehiculo} encargando tu "
+    "trabajo con una seña en transferencia y el restante en su colocación EN EFECTIVO (abonas en dos partes)\n\n"
+    "VALOR PROMOCIONAL HASTA EL 31 de DICIEMBRE\n\n"
+    "También podes abonar en 3 cuotas de {cuota} cada una los dias miércoles , viernes y sábado"
+)
+TAPIZADO_TALLER = (
+    "El juego de fundas tipo tapizado a medida y en cuero automotor COMPLETO tiene un valor de {importe}{vehiculo} "
+    "en el modelo que elijas\n\n"
+    "Encargando tus fundas con una seña en transferencia y abonando el restante en su colocación EN EFECTIVO "
+    "(se abona en dos partes)\n\n"
+    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE\n\n"
+    "También podes abonar en 3 cuotas de {cuota} cada una los dias miércoles viernes y sábado"
+)
+FUNDAS_ENVIO = (
+    "El juego completo de fundas en cuero automotor y a medida tiene un valor de {importe}{vehiculo} en el diseño y "
+    "color que elijas.\n\n"
+    "Abonando EN TRANSFERENCIA con una seña en el encargo y el restante previo a su envio.(abonas en dos partes)\n\n"
+    "También podes abonar en 3 cuotas por un valor de {cuota} cada una los días miércoles, viernes y sábado\n\n"
+    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE"
+)
+TAPIZADO_ENVIO = (
+    "El juego completo de fundas TIPO TAPIZADO en cuero automotor tiene un valor de {importe}{vehiculo} en el "
+    "diseño y color que elijas.\n\n"
+    "Abonando EN TRANSFERENCIA con una seña en el encargo y el restante previo a su envio.(abonas en dos partes)\n\n"
+    "También podes abonar en 3 cuotas de {cuota} cada una los dias miércoles viernes y sábado\n\n"
+    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE"
+)
+# La pregunta con que cierra la cotización, según la modalidad. Va al final del último mensaje.
+PREGUNTA_TALLER = ("Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo "
+                   "por transferencia?")
+PREGUNTA_ENVIO = "Quisieras aprovechar el valor en transferencia o en 3 cuotas?"
+
+# Lo que el prompt del turno le dice al modelo mientras rige la promo. El modelo no ve el texto de
+# la cotización (solo la nota interna), así que acá van las dos preguntas tal cual.
+AVISO_PROMPT = (
+    "- PROMO DE DICIEMBRE (rige hasta el 31/12 inclusive): buscar_precio cotiza el juego completo de fundas a "
+    "medida y de tipo tapizado con el valor promocional, y ese mensaje ya termina con una pregunta: en el taller, "
+    f"«{PREGUNTA_TALLER}»; con envío, «{PREGUNTA_ENVIO}». No agregues otra pregunta ni repitas valores. En esta "
+    "promo las 3 cuotas de esos dos productos son los miércoles, viernes y sábado, con el valor por cuota de la "
+    "cotización, y no se menciona el 10% de descuento por transferencia: si preguntan por un descuento, invocá "
+    "derivar_humano/revision_especial."
+)
+
+
+# Decisión de Mateo del 1/12, después de probar con el modelo real (a «En 3 cuotas» se le volvía a
+# mandar la misma cotización y a «Dale, por transferencia» no se le contestaba nada). La respuesta a
+# la pregunta de la cotización la resuelve el código, sin el modelo:
+# - si elige cómo pagar o dice que quiere encargarlo, pasa a Candela (avance_compra), sin volver a
+#   cotizar: es la decisión de comprar;
+# - si en el taller dice que quiere ir a verlos, salen la dirección, el horario y el link del guion,
+#   tal cual y cada uno en su mensaje. Si nombra un día o una hora, sigue el camino de siempre (turno).
+# Una pregunta de precio («cuánto sale en cuotas?») tampoco entra: sigue el camino de siempre.
+# Vale aunque la promo ya haya terminado: depende de que esa pregunta se haya hecho.
+_RX_MEDIO_ELEGIDO = re.compile(r"\b(?:transf\w*|cuotas?|credito)\b")
+_RX_QUIERE_ENCARGAR = re.compile(r"\b(?:encarg\w*|compr\w*|senar|seno|senamos|reserv\w*|aprovech\w*)\b")
+# «valor» solo cuando lo pregunta: «quiero aprovechar el valor en transferencia» elige.
+_RX_PREGUNTA_DE_PRECIO = re.compile(
+    r"\b(?:cuanto|cuanta|cuantos|cuantas|precios?|sale|salen|cuesta|cuestan|total|descuentos?)\b"
+    r"|\b(?:cual|que) (?:es |seria |sería )?(?:el )?valor\b")
+_RX_NO_AVANZA = re.compile(r"\bno\b|\bmas adelante\b|\blo (?:pienso|voy a pensar)\b|\bpensarlo\b|\bte aviso\b")
+_RX_QUIERE_VISITAR = re.compile(
+    r"\b(?:visit\w*|conocer\w*|ir a ver\w*|pasar a ver\w*|ir al taller|pasar por el taller|acercar\w*|me acerco"
+    r"|nos acercamos|quiero ir|quisiera ir|me gustaria ir|vamos a ir|voy a ir|paso por ahi)\b")
+_RX_DIA_U_HORA = re.compile(
+    r"\b(?:hoy|manana|pasado|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|semana|finde|a las"
+    r"|\d{1,2} ?(?:hs|h)|\d{1,2} \d{2})\b")
+
+
+def _plano(texto) -> str:
+    """Minúsculas, sin tildes ni signos."""
+    sin = "".join(c for c in unicodedata.normalize("NFD", texto if isinstance(texto, str) else "")
+                  if unicodedata.category(c) != "Mn").lower()
+    return " ".join("".join(c if c.isalnum() else " " for c in sin).split())
+
+
+def respuesta_a_la_pregunta(texto, cotizacion) -> str | None:
+    """«pagar», «visitar» o None: qué contestó el cliente a la pregunta de la última cotización.
+
+    `cotizacion` es la última cotización aceptada de la conversación (la fila del registro de
+    buscar_precio). Si no terminó con la pregunta de la promo, None.
+    """
+    if not isinstance(cotizacion, dict) or (cotizacion.get("resultado") or {}).get("pregunta_comercial_incluida") is not True:
+        return None
+    plano = _plano(texto)
+    if not plano or _RX_PREGUNTA_DE_PRECIO.search(plano):
+        return None
+    if _RX_MEDIO_ELEGIDO.search(plano) or (_RX_QUIERE_ENCARGAR.search(plano) and not _RX_NO_AVANZA.search(plano)):
+        return "pagar"
+    taller = (cotizacion.get("pedido") or {}).get("modalidad") == "caba"
+    if (taller and _RX_QUIERE_VISITAR.search(plano) and not _RX_DIA_U_HORA.search(plano)
+            and not _RX_NO_AVANZA.search(plano)):
+        return "visitar"
+    return None

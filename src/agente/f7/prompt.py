@@ -15,6 +15,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .precios import planilla, promo
 from .precios.motor import trabajo_sin_butacas
 
 PROMPT_VERSION = "f7-brief-2026-11-05.v9.4-medios-pago-total"
@@ -592,7 +593,8 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
         "- derivacion_efectiva_disponible: true (derivar_humano; solo el resultado confirma pausa, asignación y aviso)",
         "- medidas_por_vehiculo_verificadas_disponibles: false",
         f"Modalidad humana: {modalidad}.",
-        "- fuente_oficial_de_precios: https://docs.google.com/spreadsheets/d/1dl7hNofQp8v57h1Veodd3XqFctJxAvgAA2qXVtnE1ZU/edit (solo buscar_precio ejecuta la consulta)",
+        # 1/12: mientras rige la promo de diciembre, la planilla de diciembre.
+        f"- fuente_oficial_de_precios: https://docs.google.com/spreadsheets/d/{planilla.planilla_vigente()}/edit (solo buscar_precio ejecuta la consulta)",
         "MULTIMEDIA REGISTRADA (datos internos, no copiar):",
         multimedia,
         "Aceptado no significa visto. No repitas sin pedido; no reintentes inciertos. Registro vacío no borra el historial.",
@@ -601,6 +603,9 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
         else "- No reinicies el saludo: continuá según el historial y el mensaje actual.",
         f"Fase orientativa: {fase}; manda el pedido actual y los datos del historial.",
     ])
+    # Pedido de Mateo del 1/12: la promo de diciembre (textos y preguntas de la cotización).
+    if promo.vigente():
+        contexto += "\n" + promo.AVISO_PROMPT
     if fase == "candela":
         accion_final = "Gestión de compra/pago o persona: derivar_humano AHORA; consulta de precio por medio: buscar_precio."
     elif fase == "cotizacion":

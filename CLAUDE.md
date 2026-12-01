@@ -72,6 +72,25 @@ Otras correcciones de esa tanda:
 
 Verificado repitiendo las tres pruebas de la conversación 14 contra el modelo real, con los mismos mensajes y tiempos, en un servidor local con un Chatwoot de mentira. **Sin resolver, esperan a Mateo:** los videos y las fotos salen sin un texto que diga cuál es cuál (hace falta su frase), y la fila «PARTNER 2018» de TIPO TAPIZADO no tiene importes en la planilla.
 
+## Promo de diciembre (1/12)
+
+Pedido de Mateo del 1/12/2026: los dueños aplican valores promocionales hasta el 31/12 y el agente tiene que avisarlo. **Hasta el 31/12 inclusive (hora de Argentina)** los precios salen de la copia de la lista con los valores de diciembre (https://docs.google.com/spreadsheets/d/1Dt6udq6u6O3mt4A7yj1CvkqYvcQkusWlqCn7P2Vn8gY/edit): misma forma que la oficial; solo cambian fundas a medida y tipo tapizado, que traen una columna nueva, CREDITO. **Desde el 1/1/2027 vuelve todo solo** a la planilla oficial y a los textos de siempre. Todo está en `src/agente/f7/precios/promo.py`.
+
+- El juego completo de fundas a medida y de tipo tapizado (de a un juego) se cotiza con los textos de Mateo, tal cual, uno por modalidad: en el taller con el valor de EFECTIVO y con envío con el de TRANSFERENCIA, con cualquier medio pedido. «3 cuotas de $X» es la columna CREDITO (el total en 3 cuotas) dividida por 3 y redondeada para arriba: da los $142.451 y $211.468 de sus textos. `texto_de_diciembre` en `motor.py`.
+- La cotización termina con la pregunta de su modalidad, al final del último mensaje. En el taller: «Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo por transferencia?». Con envío: «Quisieras aprovechar el valor en transferencia o en 3 cuotas?». El texto de diciembre va solo en su mensaje. Con varios vehículos, cada uno de los siguientes va aparte («Para tu X tiene un valor de $Y», sin cuotas).
+- Si la fila trae la columna CREDITO, ese es el importe de las cuotas en cualquier cotización (`_con_cuotas`); si no, como siempre, el de transferencia.
+- El prompt del turno avisa la promo (`AVISO_PROMPT`): las dos preguntas, que las cuotas son los miércoles, viernes y sábado, que no se menciona el 10% por transferencia y que, si preguntan por un descuento, pasa a Candela.
+- **Decisión de Mateo del 1/12, después de probar con el modelo real:** la respuesta a esa pregunta la resuelve el código, sin el modelo (`respuesta_a_la_pregunta` en `promo.py`, `_responder_a_la_promo` en `turno.py`).
+  - Si elige cómo pagar o encargar («en 3 cuotas», «dale, por transferencia»), pasa a Candela (avance_compra) sin volver a cotizar. Antes repetía la cotización o quedaba en silencio.
+  - Si en el taller dice que quiere ir a verlos, salen la dirección, el horario y el link del guion, cada uno en su mensaje.
+  - Con un día o una hora, o con una pregunta de precio, sigue el camino de siempre.
+- Probado: 65 pruebas nuevas en `tests/test_f7_promo_diciembre.py`, también por el camino de producción con un Chatwoot de mentira. `tests/conftest.py` fija el reloj después de la promo, así las demás pruebas dan igual cualquier día. La planilla real de diciembre da los textos de Mateo. Contra el modelo real: fundas y tipo tapizado, envío y taller, y la re-prueba de las respuestas (en `_responder_a_la_promo` no se llama al modelo).
+- **Avisado a Mateo, sin tocar:**
+  - Tipo tapizado con envío sale $539.242, lo que dice la planilla en 41 de sus 42 filas, y no los $539.000 de su texto. Si lo corrigen en la planilla, el agente lo toma en el momento.
+  - Los textos van tal cual, también «miércoles , viernes»; «$ 211.468» sale «$211.468».
+  - «¿Hay alguna promo?» sigue pasando a Candela (guion).
+  - Vistos en las pruebas y anteriores a este cambio: «colocadas en el taller» no se reconoce como taller; «quiero fundas, no retapizar» después de pedir tipo tapizado cotiza fundas a medida; una vez salió dos veces «Hacemos envíos a todo el país…».
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.
@@ -79,7 +98,7 @@ Verificado repitiendo las tres pruebas de la conversación 14 contra el modelo r
   - Prompt: `referencia-f7/prompt/SYSTEM_PROMPT_F7_V1.md` con `referencia-f7/logica/prompt-f7/ensamblar.mjs` (v9.4).
   - Contratos de las herramientas: `referencia-f7/logica/precios/descripcion.mjs`, `referencia-f7/logica/derivacion/descripcion.mjs` y `referencia-f7/prompt/ENVIAR_MULTIMEDIA_F7.md`.
 - **Precios:**
-  - Solo desde la planilla oficial (https://docs.google.com/spreadsheets/d/1dl7hNofQp8v57h1Veodd3XqFctJxAvgAA2qXVtnE1ZU/edit). No usar precios históricos ni escribir importes en el código.
+  - Solo desde la planilla oficial (https://docs.google.com/spreadsheets/d/1dl7hNofQp8v57h1Veodd3XqFctJxAvgAA2qXVtnE1ZU/edit); hasta el 31/12/2026, desde la de diciembre (ver «Promo de diciembre»). No usar precios históricos ni escribir importes en el código.
   - Medios de pago: la transferencia va primero, sin preguntar el medio. El efectivo, con su columna, solo en CABA. Las cuotas tienen el mismo total que la transferencia; nunca POSNET.
   - La cotización sale natural, en un mensaje, desde la herramienta, sin duplicar.
   - No exigir el año por rutina. Sin pies de foto, sin asteriscos ni Markdown, sin avisos de envío o medidas pendientes.

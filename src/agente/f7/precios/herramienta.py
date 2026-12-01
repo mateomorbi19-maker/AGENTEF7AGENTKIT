@@ -37,7 +37,7 @@ import uuid
 from typing import Callable
 
 from ..local import ContextoTurno
-from . import planilla
+from . import planilla, promo
 from .descripcion import DESCRIPCION_BUSCAR_PRECIO, DESCRIPCION_PEDIDO_BUSCAR_PRECIO
 from .motor import (_rx, clave_opcion, cotizar, es_entero_seguro, js_trim, normal, normalizar_entrada,
                     solo_taller, trabajo_sin_butacas)
@@ -231,6 +231,11 @@ def _mensajes_de(resultado) -> list[str]:
     return [unico] if isinstance(unico, str) and unico else []
 
 
+def ultima_cotizacion_aceptada(sesion) -> dict | None:
+    """La última cotización aceptada desde el último «borrar» (1/12: para la pregunta de la promo)."""
+    return _ultima_aceptada(sesion, "")
+
+
 def _ultima_aceptada(sesion, solicitud_id: str) -> dict | None:
     """La última cotización aceptada en la conversación después del último «borrar» (otro lote).
 
@@ -371,8 +376,9 @@ def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None 
     try:
         sheets = leer_hojas(n["hojas"])
         # Corrección del 20/11 (campaña de pruebas): el motor recibe las opciones ya ofrecidas.
+        # 1/12: hasta el 31/12 el juego completo de fundas y tipo tapizado va con los textos de la promo.
         res = cotizar(entrada, sheets, _ahora_iso(), _ya_ofrecidas(memoria),
-                      cabina_cliente=_cabina_del_turno(contexto.texto_cliente))
+                      cabina_cliente=_cabina_del_turno(contexto.texto_cliente), promo=promo.vigente())
     except Exception:
         return _error_de_consulta()
 

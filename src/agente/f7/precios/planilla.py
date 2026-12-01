@@ -9,6 +9,9 @@ el valor calculado de las fórmulas.
 
 Sin caché: cada consulta baja la planilla de nuevo, como hoy.
 
+Promo de diciembre (pedido de Mateo del 1/12/2026): hasta el 31/12 inclusive se baja la copia
+con los valores promocionales (`promo.SHEET_ID`); desde el 1/1/2027, otra vez la oficial.
+
 Diferencias con n8n (el XLSX no trae todo lo de la API):
 - No trae los gid: se valida el título exacto de cada hoja y el gid se toma
   de la tabla fija (es el mismo que exige n8n).
@@ -24,10 +27,20 @@ import time
 
 import httpx
 
+from . import promo
 from .motor import numero_json
 
 SHEET_ID = "1dl7hNofQp8v57h1Veodd3XqFctJxAvgAA2qXVtnE1ZU"
 URL_XLSX = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=xlsx"
+
+
+def planilla_vigente() -> str:
+    """La planilla de la que salen los precios ahora: la de diciembre mientras rige la promo."""
+    return promo.SHEET_ID if promo.vigente() else SHEET_ID
+
+
+def url_xlsx(sheet_id: str) -> str:
+    return f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx"
 # Título exacto → gid, como en transporte.mjs.
 HOJAS = {
     "Fundas a medida": 877828453, "TIPO TAPIZADO": 613213257, "TAPICERIA": 972378170,
@@ -52,8 +65,8 @@ def _host_permitido(url: httpx.URL) -> bool:
     return url.scheme == "https" and (host == "docs.google.com" or host.endswith(".googleusercontent.com"))
 
 
-def _bajar_una_vez(cliente: httpx.Client) -> bytes:
-    url = httpx.URL(URL_XLSX)
+def _bajar_una_vez(cliente: httpx.Client, inicio: str = URL_XLSX) -> bytes:
+    url = httpx.URL(inicio)
     for _ in range(_MAX_REDIRECCIONES + 1):
         respuesta = cliente.get(url)
         if respuesta.is_redirect:
@@ -68,7 +81,7 @@ def _bajar_una_vez(cliente: httpx.Client) -> bytes:
     raise ErrorPlanilla("demasiadas_redirecciones")
 
 
-def bajar_xlsx() -> bytes:
+def bajar_xlsx(sheet_id: str = SHEET_ID) -> bytes:
     """Baja la planilla como XLSX: 30 s por intento, 2 intentos con 1 s entre medio."""
     ultimo: Exception | None = None
     for intento in range(INTENTOS):
@@ -76,7 +89,7 @@ def bajar_xlsx() -> bytes:
             time.sleep(ESPERA)
         try:
             with httpx.Client(follow_redirects=False, timeout=TIMEOUT) as cliente:
-                return _bajar_una_vez(cliente)
+                return _bajar_una_vez(cliente, url_xlsx(sheet_id))
         except (httpx.HTTPError, ErrorPlanilla) as error:
             ultimo = error
     raise ErrorPlanilla("no_se_pudo_bajar") from ultimo
@@ -157,5 +170,5 @@ def hojas_desde_xlsx(contenido: bytes, titulos: list[str]) -> list[dict]:
 
 
 def leer_hojas(titulos: list[str]) -> list[dict]:
-    """Baja la planilla oficial ahora mismo y devuelve las hojas pedidas. Lanza ErrorPlanilla si falla."""
-    return hojas_desde_xlsx(bajar_xlsx(), titulos)
+    """Baja la planilla vigente ahora mismo y devuelve las hojas pedidas. Lanza ErrorPlanilla si falla."""
+    return hojas_desde_xlsx(bajar_xlsx(planilla_vigente()), titulos)

@@ -28,6 +28,12 @@ Pedido de Mateo del 24/11/2026 (conversación 14 de Chatwoot), marcado con «24/
 - ese texto fijo no se pierde porque el pedido tenga además otros productos;
 - con más de un vehículo en el pedido, la pregunta por el año dice de cuál;
 - una fila sin ningún importe pasa a una persona sin preguntar el año.
+
+Promo de diciembre (pedido de Mateo del 1/12/2026), marcado con «1/12»:
+- la columna CREDITO de la planilla es el total en 3 cuotas: si la fila la trae, las cuotas son
+  ese importe y no el de transferencia;
+- con `promo=True` (la herramienta lo decide con la fecha, el motor sigue sin reloj) el juego
+  completo de fundas a medida y de tipo tapizado se cotiza con los textos de `promo.py`.
 """
 
 from __future__ import annotations
@@ -37,6 +43,8 @@ import math
 import re
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
+
+from . import promo as promo_dic
 
 # ---------------------------------------------------------------------------
 # Lo mínimo para que Python se comporte como JavaScript.
@@ -209,7 +217,8 @@ ROTULOS = {
 }
 ASIENTOS = {"fundas", "tipo tapizado", "tapiceria"}
 MEDIOS = ["efectivo", "transferencia", "cuotas"]
-REGLA_CUOTAS = "Autorización expresa de Mateo: cuotas = importe de transferencia. No se usa la columna POSNET."
+REGLA_CUOTAS = ("Autorización expresa de Mateo: cuotas = columna CREDITO si la fila la trae (promo de diciembre, "
+                "1/12); si no, el importe de transferencia. No se usa la columna POSNET.")
 
 _RX_CONTROL = re.compile("[\u0000-\u001f\u007f]")
 _RX_ESPACIOS = _rx(r"\s+")
@@ -340,6 +349,7 @@ def centavos(valor):
 _RX_MEDIO_NO = _rx(r"posnet|cuotas")
 _RX_EFECTIVO = _rx(r"\befectivo\b")
 _RX_TRANSF = _rx(r"\btran(?:sf|f)")
+_RX_CREDITO = _rx(r"\bcredito\b")
 
 
 def medio(valor):
@@ -350,6 +360,9 @@ def medio(valor):
         return "efectivo"
     if _RX_TRANSF.search(v):
         return "transferencia"
+    # 1/12: la columna CREDITO de la planilla de diciembre es el total en 3 cuotas.
+    if _RX_CREDITO.search(v):
+        return "credito"
     return None
 
 
@@ -709,15 +722,26 @@ def _sin_cabina(rotulo) -> str:
                     if p not in ("cabina", "cabinas", "cab", "doble", "simple"))
 
 
+def _con_cuotas(precios: dict) -> dict:
+    """Pone el importe de las cuotas. Excepción comercial explícita: cuotas usa la celda de
+    transferencia, incluso en Otros, donde POSNET tiene un importe diferente. 1/12: si la fila trae
+    la columna CREDITO (planilla de diciembre), las cuotas son ese importe. «credito» no queda como
+    medio aparte."""
+    credito = precios.pop("credito", None)
+    if centavos(credito) is not None:
+        precios["cuotas"] = credito
+    elif "transferencia" in precios:
+        precios["cuotas"] = precios["transferencia"]
+    return precios
+
+
 def _precios_para(row: dict, grupo: str, modalidad: str) -> dict:
     """Los precios que se cotizarían con esa fila (los mismos pasos que más abajo en resolver)."""
     g = row["grupos"].get(grupo)
     precios = dict((g["precios"] if g else None) or {})
     if modalidad == "envio":
         precios.pop("efectivo", None)
-    if "transferencia" in precios:
-        precios["cuotas"] = precios["transferencia"]
-    return precios
+    return _con_cuotas(precios)
 
 
 def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), cabina_cliente=None) -> dict:
@@ -984,10 +1008,7 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         precios = dict((g["precios"] if g else None) or {})
         if modalidad == "envio":
             precios.pop("efectivo", None)
-        # Excepción comercial explícita: cuotas usa la celda de transferencia,
-        # incluso en Otros, donde POSNET tiene un importe diferente.
-        if "transferencia" in precios:
-            precios["cuotas"] = precios["transferencia"]
+        precios = _con_cuotas(precios)
         clave = json.dumps([normal(row["modelo"]), grupo, precios], ensure_ascii=False, separators=(",", ":"))
         if clave not in grupos:
             grupos[clave] = {"row": row, "precios": precios, "fuentes": []}
@@ -1098,6 +1119,37 @@ def lleva_texto_de_envio(item: dict, pedido: dict) -> bool:
     return (item["producto"] == "fundas" and item["estado"] == "cotizado" and item["cantidad"] == 1
             and configuracion(item.get("configuracion")) == "5 plazas"
             and centavos(item["precios"].get("transferencia")) is not None)
+
+
+# 1/12 (promo de diciembre): el juego completo de fundas a medida y de tipo tapizado, de a un
+# juego, sale con el texto de Mateo de su modalidad. En el taller el valor es el de EFECTIVO y con
+# envío el de TRANSFERENCIA, con cualquier medio pedido: el texto ya dice cómo se paga.
+_TEXTOS_DE_DICIEMBRE = {
+    ("fundas", "caba"): promo_dic.FUNDAS_TALLER, ("fundas", "envio"): promo_dic.FUNDAS_ENVIO,
+    ("tipo tapizado", "caba"): promo_dic.TAPIZADO_TALLER, ("tipo tapizado", "envio"): promo_dic.TAPIZADO_ENVIO,
+}
+
+
+def importe_de_diciembre(item: dict, pedido: dict):
+    """El valor que dice el texto de diciembre: efectivo en el taller, transferencia con envío."""
+    return item["precios"].get("efectivo" if pedido.get("modalidad") == "caba" else "transferencia")
+
+
+def cuota_de_diciembre(item: dict) -> int:
+    """El valor de cada una de las 3 cuotas: el total en cuotas dividido por 3, para arriba, en pesos."""
+    return -(-centavos(item["precios"]["cuotas"]) // 300)
+
+
+def texto_de_diciembre(item: dict, pedido: dict, promo: bool) -> str | None:
+    """El texto de la promo de diciembre para el ítem, o None si no le toca (1/12)."""
+    texto = _TEXTOS_DE_DICIEMBRE.get((item["producto"], pedido.get("modalidad")))
+    if (not promo or texto is None or item["estado"] != "cotizado" or item["cantidad"] != 1
+            or configuracion(item.get("configuracion")) != "5 plazas"
+            or pedido.get("metodo_pago") not in ("transferencia", "efectivo", "cuotas")):
+        return None
+    if centavos(importe_de_diciembre(item, pedido)) is None or centavos(item["precios"].get("cuotas")) is None:
+        return None
+    return texto
 
 
 def clave_vehiculo(modelo) -> str:
@@ -1223,12 +1275,15 @@ def descripcion_natural(item: dict) -> str:
 _RX_ARTICULO = _rx(r"^(El|La|Los|Las) ")
 
 
-def mensajes(items: list[dict], totales, pedido: dict) -> list[str]:
+def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False) -> list[str]:
     """Los mensajes de la cotización: uno por globo de WhatsApp, en el orden en que salen.
 
     Pedido de Mateo del 24/11 (conversación 14): traen solo lo que se pudo cotizar. Lo que falta no
     se nombra acá («pendiente de confirmación» no sale nunca): lo resuelve la aclaración o el
     pase a una persona. Si nada se cotizó, no hay mensaje.
+
+    1/12: con `promo`, el juego completo de fundas a medida y de tipo tapizado sale con el texto
+    de diciembre, en un mensaje propio, y la cotización termina con la pregunta de su modalidad.
     """
     metodo = pedido["metodo_pago"]
     rotulo = (" en efectivo" if metodo == "efectivo" else " en total, en 3 cuotas sin interés" if metodo == "cuotas"
@@ -1252,7 +1307,8 @@ def mensajes(items: list[dict], totales, pedido: dict) -> list[str]:
     # «Todo junto»: un total en una sola oración. Solo si se cotizó todo.
     if (pedido["tipo_solicitud"] == "combo" and len(cotizados) == len(items)
             and centavos((totales or {}).get(metodo)) is not None
-            and not (len(items) == 1 and lleva_texto_de_envio(items[0], pedido))):
+            and not (len(items) == 1 and (lleva_texto_de_envio(items[0], pedido)
+                                          or texto_de_diciembre(items[0], pedido, promo)))):
         productos = []
         for indice, item in enumerate(items):
             descripcion = descripcion_natural(item)
@@ -1304,7 +1360,18 @@ def mensajes(items: list[dict], totales, pedido: dict) -> list[str]:
                                   if claves.count(clave) > 1 else pedido_para(n))
                    for n, clave in zip(grupo, claves)]
         primero, otros = items[grupo[0]], list(zip(grupo[1:], nombres[1:]))
-        if lleva_texto_de_envio(primero, pedido):
+        diciembre = texto_de_diciembre(primero, pedido, promo)
+        if diciembre:
+            # 1/12: como el texto fijo de envío, cada vehículo siguiente va en un mensaje aparte.
+            nombrar = (len(grupo) > 1 or varios_vehiculos) and nombres[0]
+            piezas.append(("diciembre", diciembre.format(
+                importe=dinero(importe_de_diciembre(primero, pedido)), cuota=dinero(cuota_de_diciembre(primero)),
+                vehiculo=PARA_TU_VEHICULO.format(vehiculo=nombres[0]) if nombrar else "")))
+            piezas.extend(("aparte", OTRO_VEHICULO_CON_ENVIO.format(
+                vehiculo=nombre, importe=dinero(importe_de_diciembre(items[n], pedido)
+                                                if texto_de_diciembre(items[n], pedido, promo)
+                                                else items[n]["precios"][metodo]))) for n, nombre in otros)
+        elif lleva_texto_de_envio(primero, pedido):
             nombrar = (len(grupo) > 1 or varios_vehiculos) and nombres[0]
             piezas.append(("fijo", COTIZACION_FUNDAS_ENVIO.format(
                 importe=dinero(primero["precios"]["transferencia"]),
@@ -1318,21 +1385,25 @@ def mensajes(items: list[dict], totales, pedido: dict) -> list[str]:
 
     # Un mensaje, con un párrafo por pieza. La línea corta del texto de envío va en un mensaje
     # aparte y lo que la sigue, en otro. En una comparación las oraciones seguidas comparten párrafo.
+    # 1/12: el texto de diciembre va solo en su mensaje, tal cual lo dio Mateo.
     comparacion = pedido["tipo_solicitud"] == "comparacion"
     globos: list[list[str]] = []
     anterior = None
     for clase, texto in piezas:
-        if not globos or "aparte" in (clase, anterior):
+        if not globos or "aparte" in (clase, anterior) or "diciembre" in (clase, anterior):
             globos.append([texto])
         elif comparacion and clase == anterior == "oracion":
             globos[-1][-1] += " " + texto
         else:
             globos[-1].append(texto)
         anterior = clase
+    if any(clase == "diciembre" for clase, _ in piezas):
+        # 1/12: la pregunta de cierre de Mateo, una vez, al final del último mensaje.
+        globos[-1].append(promo_dic.PREGUNTA_TALLER if pedido["modalidad"] == "caba" else promo_dic.PREGUNTA_ENVIO)
     return ["\n\n".join(parrafos) for parrafos in globos]
 
 
-def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=None) -> dict:
+def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=None, promo=False) -> dict:
     # mensajes_cotizacion (24/11): los mensajes de la cotización, uno por globo. mensaje_cotizacion
     # sigue siendo el texto entero (su unión), que es el que se compara para no repetirla.
     salida = {"estado": "entrada_invalida", "items": [], "totales": None, "mensaje_cotizacion": None,
@@ -1393,8 +1464,10 @@ def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=No
             if item.get("motivo") == PREGUNTA_ANIO and modelo_legible(consulta.get("modelo")):
                 item["motivo"] = PREGUNTA_ANIO_DE.format(vehiculo=modelo_legible(consulta.get("modelo")))
     aclaraciones = list(dict.fromkeys(i["motivo"] for i in items if i.get("motivo")))
-    globos = mensajes(items, totales, pedido)
+    globos = mensajes(items, totales, pedido, promo)
     return {**salida, "estado": estado, "items": items, "totales": totales, "aclaraciones": aclaraciones,
-            # Desde el 16/11 ninguna cotización lleva pregunta final (pedido de Mateo).
-            "pregunta_comercial_incluida": False,
+            # Desde el 16/11 ninguna cotización lleva pregunta final (pedido de Mateo). 1/12: salvo
+            # la de la promo de diciembre.
+            "pregunta_comercial_incluida": bool(globos) and globos[-1].endswith(
+                (promo_dic.PREGUNTA_TALLER, promo_dic.PREGUNTA_ENVIO)),
             "mensaje_cotizacion": "\n\n".join(globos) or None, "mensajes_cotizacion": globos}
