@@ -40,11 +40,12 @@ vehículos distintos:
 from __future__ import annotations
 
 import math
+import os
 import re
 import unicodedata
 from functools import lru_cache
 
-from .motor import MARCAS, palabras, separar_marca
+from .motor import MARCAS, modelo_legible, palabras, separar_marca
 
 # Lo que le dice el agente al cliente (textos de Mateo, 16/11/2026; van tal cual).
 # confusion: la marca no cierra con el modelo, está muy mal escrito o no es un vehículo.
@@ -713,6 +714,81 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
     base = set(elegidas[0]["explica"])
     cabezas = {_colapsar(infos[r["indice"]]["modelo"][0]) for r in elegidas if infos[r["indice"]]["modelo"]}
 
+    def por_la_ultima_palabra(filas_halladas: list[dict]) -> list[int]:
+        """Las filas del vehículo que el cliente nombró con dos modelos de la misma marca, o ninguna.
+
+        Ronda del 14/12 (G1), decisión de Mateo: dijo «Sandero Stepway» y se le preguntó «SANDERO o
+        STEPWEEY?», cuando el modelo ya lo había dicho. Si lo que dijo son filas de la misma marca,
+        cada una con una parte del nombre, el vehículo es el de la última palabra (el Stepway; «Duster
+        Oroch» es la Oroch; «Fox Suran», la Suran, que después se distingue por el año).
+        La fila tiene que empezar con lo que dijo el cliente y no agregar más que la cabina o el año:
+        «Ranger Raptor» no es «F-150 RAPTOR». Con marcas distintas (funda de baúl «Corolla Cross»:
+        Corolla G12 o T-Cross) sigue la lista.
+        """
+        letras = [t for t in consulta if not t.isdigit()]
+        if len(letras) < 2:
+            return []
+        con_la_ultima = [r for r in filas_halladas if letras[-1] not in r["faltan"]]
+        las_demas = [r for r in filas_halladas if letras[-1] in r["faltan"]]
+
+        def dichas_por(grupo) -> set:
+            return {t for t in letras if any(t not in r["faltan"] for r in grupo)}
+
+        def sin_nada_de_mas(r) -> bool:
+            modelo = infos[r["indice"]]["modelo"]
+            explicadas = _alinear(consulta, modelo)[1]
+            return 0 in explicadas and not any(
+                _clase(s) == "palabra" and len(s) >= 3 and _colapsar(s) not in ("doble", "cabina", "simple")
+                for j, s in enumerate(modelo) if j not in explicadas)
+
+        marcas = {r["marca"] for r in filas_halladas}
+        if (not con_la_ultima or not las_demas or len(marcas) != 1 or None in marcas
+                or not all(r["seguro"] for r in filas_halladas)
+                or dichas_por(con_la_ultima) & dichas_por(las_demas)
+                or dichas_por(con_la_ultima) | dichas_por(las_demas) != set(letras)):
+            return []
+        del_ultimo = [r["indice"] for r in con_la_ultima if sin_nada_de_mas(r)][:12]
+        if del_ultimo:
+            return del_ultimo
+        # Re-prueba del 15/12 (VE3): «Ford Fiesta Kinetic» ofrecía «Eco Kinectic o Fiesta o Fiesta
+        # Kinect o Fiesta Max / Xl?». La última palabra es una versión, no otro vehículo: la fila que
+        # la explica (ECO KINECTIC) arranca con un modelo que el cliente no dijo. El vehículo es el
+        # que sí dijo (Fiesta) y, de sus filas, la que trae esa versión (FIESTA KINECT); si ninguna
+        # la trae, las del modelo solo («Ka Kinetic» es el Ka).
+        def cabeza_dicha(r) -> bool:
+            return 0 in _alinear(consulta, infos[r["indice"]]["modelo"])[1]
+
+        def empieza_con_otro_modelo(r) -> bool:
+            # «ECO KINECTIC» empieza con un modelo que el cliente no dijo. «T-CROSS» no: la T es
+            # parte de su nombre, y «Corolla Cross» sigue siendo una pregunta entre dos vehículos.
+            primera = infos[r["indice"]]["modelo"][0]
+            # «ecosport kinetic» sí dice el ECO de ECO KINECTIC, pegado a otra palabra.
+            pegada = any(_colapsar(c).startswith(_colapsar(primera)) for c in consulta)
+            return not cabeza_dicha(r) and not pegada and _clase(primera) == "palabra" and len(primera) >= 3
+
+        if not all(empieza_con_otro_modelo(r) for r in con_la_ultima):
+            return []
+        familia = [r for r in las_demas if cabeza_dicha(r)]
+        if not familia:
+            return []
+
+        def trae_la_version(r) -> bool:
+            modelo = infos[r["indice"]]["modelo"]
+            explicadas = _alinear(consulta, modelo)[1]
+            dicha = _colapsar(letras[-1])
+            for j, s in enumerate(modelo):
+                suya = _colapsar(s)
+                comun = len(os.path.commonprefix([dicha, suya]))
+                if j not in explicadas and comun >= 4 and comun >= 0.6 * min(len(dicha), len(suya)):
+                    return True
+            return False
+
+        con_la_version = [r["indice"] for r in familia if trae_la_version(r)]
+        if con_la_version:
+            return con_la_version[:12]
+        menos = min(r["sobran"] for r in familia)
+        return [r["indice"] for r in familia if r["sobran"] == menos][:12]
+
     # Lo que el cliente dijo con letras y ninguna fila elegida explica.
     faltan = set(elegidas[0]["faltan"])
     for r in elegidas[1:]:
@@ -741,6 +817,9 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
                     any(parecido(t, m) >= _MINIMO and _colapsar(t)[:1] == _colapsar(m)[:1]
                         for m in infos[otras[0]["indice"]]["modelo"]) for t in faltan):
                 return {"estado": "candidatas", "indices": [otras[0]["indice"]]}
+            ultimas = por_la_ultima_palabra(elegidas + otras)
+            if ultimas:
+                return {"estado": "candidatas", "indices": ultimas}
             return {"estado": "opciones", "indices": (indices + [r["indice"] for r in otras])[:12]}
         # Dio un detalle que la planilla no tiene y el modelo tiene variantes
         # (Fiesta Kinetic → FIESTA, FIESTA KINECT, FIESTA MAX): que elija.
@@ -748,6 +827,11 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
                    and r["sobran"] > 0]
         if familia:
             return {"estado": "opciones", "indices": (indices + [r["indice"] for r in familia])[:12]}
+    if not faltan and len({r["explica"] for r in elegidas}) > 1:
+        # Empate entre dos modelos nombrados juntos («Fox Suran»): también vale la última palabra.
+        ultimas = por_la_ultima_palabra(elegidas)
+        if ultimas:
+            return {"estado": "candidatas", "indices": ultimas}
     if elegidas[0]["cubre"] < 0.5:
         return {"estado": "opciones", "indices": indices[:12]}
     if not all(r["seguro"] for r in elegidas):
@@ -767,3 +851,81 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
                      and set(r["explica"]) >= base]
         return {"estado": "opciones", "indices": (indices + variantes)[:12]}
     return {"estado": "candidatas", "indices": indices[:12]}
+
+
+# -- El nombre que ve el cliente --------------------------------------------------
+# Pedido de Mateo del 8/12 (campaña del 6/12, C05): en los mensajes al cliente el vehículo va como
+# lo nombró él. El nombre de la fila es lenguaje interno de la planilla («Etios Nuevo y Viejo»,
+# «Toyota Etios Hatch & Sedan (Todos)», «RANGER 2015/6»): no se le muestra.
+
+# Paréntesis, «2015/6», «Gen 2» y «ALTERNATIVAS 13+» (con lo que le sigue) son notas de la planilla.
+_RX_NOTAS_DEL_NOMBRE = re.compile(
+    r"\([^()]*\)?|\b(?:19|20)\d{2}\s*/\s*\d{1,4}\b|\bgen(?:eraci[oó]n)?\s*\d+\b|\balternativas?\b.*", re.IGNORECASE)
+# Las palabras del nombre, como están escritas. «Argo - Cronos - Pulse» y «Hatch & Sedan» se separan.
+_RX_PALABRA_DEL_NOMBRE = re.compile(r"[^\s/&+,;]+")
+
+
+def palabras_dichas(textos) -> frozenset[str]:
+    """Las palabras de los mensajes del cliente, solas y de a 2 y 3 juntas («eco sport» = ecosport)."""
+    return frozenset(u for texto in textos or () for u, _ in _unidades(tokens(texto)))
+
+
+def _dicha(junta: str, dichas: frozenset[str]) -> bool:
+    return junta in dichas or any(parecido(junta, d) >= _MINIMO for d in dichas)
+
+
+def nombre_natural(modelo, dichas: frozenset[str] = frozenset(), marca_fila: str | None = None) -> str:
+    """El vehículo como lo nombra el cliente, sin años, notas ni variantes de la planilla.
+
+    `modelo` es el que llegó en el pedido: casi siempre lo que escribió el cliente («Etios»), pero a
+    veces el modelo copia el nombre de la fila («Fiat Argo - Cronos - Pulse (Todos)»). Con `dichas`
+    (palabras_dichas de sus mensajes) quedan solo las palabras que él escribió, también mal escritas
+    («corsa clasic»). Si no escribió ninguna del modelo, sale el pedido sin las notas. Un modelo que
+    es solo un número lleva la marca («Peugeot 2008»): «para 2008» parece un año.
+    """
+    crudas = []
+    for cruda in _RX_PALABRA_DEL_NOMBRE.findall(_RX_NOTAS_DEL_NOMBRE.sub(" ", str(modelo or ""))):
+        cruda = cruda.strip("-–.:!?¿¡\"'")
+        partes = tokens(cruda)
+        if partes and not all(t in RELLENO for t in partes):  # «y», «de», «para»
+            crudas.append((cruda, partes))
+    clases = []
+    for i, (cruda, partes) in enumerate(crudas):
+        siguiente = crudas[i + 1][1][0] if i + 1 < len(crudas) else None
+        if len(partes) == 1 and _marca_de(partes[0], siguiente):
+            clase = "marca"
+        elif all(t in NOTAS for t in partes):
+            clase = "nota"
+        elif all(t in VERSIONES for t in partes):
+            clase = "version"
+        elif all(_es_ano(t) for t in partes):
+            clase = "ano"
+        else:
+            clase = "modelo"
+        clases.append(clase)
+    # 8/12: la cabina cambia el precio. «Cabina» y su «simple» o «doble» no son una nota: se conservan
+    # (con lo que dijo el cliente, solo si él la nombró).
+    for i, (_, partes) in enumerate(crudas):
+        if partes == ["cabina"]:
+            clases[i] = "cabina"
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(crudas) and crudas[j][1] in (["simple"], ["doble"]):
+                    clases[j] = "cabina"
+    # Un número al principio es el modelo (2008, 3008) si no hay otra palabra que lo nombre; si no, es el año.
+    con_letras = any(c == "modelo" and not "".join(p).isdigit() for (_, p), c in zip(crudas, clases))
+    for i, clase in enumerate(clases):
+        if clase == "ano" and not con_letras and all(c in ("marca", "nota", "version") for c in clases[:i]):
+            clases[i] = "modelo"
+            break
+    palabras_ = [(cruda, "".join(partes), clase) for (cruda, partes), clase in zip(crudas, clases) if clase != "ano"]
+    elegidas = [(cruda, clase) for cruda, _, clase in palabras_ if clase != "nota"]
+    if dichas:
+        suyas = [(cruda, clase) for cruda, junta, clase in palabras_ if _dicha(junta, dichas)]
+        if any(clase == "modelo" for _, clase in suyas):
+            elegidas = suyas
+    if not any(clase == "marca" for _, clase in elegidas) and elegidas and all(
+            "".join(tokens(cruda)).isdigit() for cruda, _ in elegidas):
+        marca = next((cruda for cruda, _, clase in palabras_ if clase == "marca"), None) or marca_fila
+        if marca:
+            elegidas.insert(0, (marca, "marca"))
+    return modelo_legible(" ".join(cruda for cruda, _ in elegidas))

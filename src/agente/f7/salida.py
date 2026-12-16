@@ -880,6 +880,40 @@ def sin_afirmar_disponibilidad(texto: str) -> str:
     return _sin_oraciones(texto, afirma)
 
 
+# Ronda del 14/12 (D1), decisión de Mateo: durante la promo de diciembre no se nombra el 10% de
+# descuento por transferencia ni un «valor de lista». El modelo los usó para explicar por qué en
+# cuotas el total es otro; esa explicación no es del guion.
+_RE_DESCUENTO_QUE_NO_VA = re.compile(r"\b10\s*%|\bdiez por ciento\b|\b(?:valor|precio)s? de lista\b", _A)
+
+
+def sin_descuento_por_transferencia(texto: str) -> str:
+    """Saca las oraciones que nombran el 10% por transferencia o un valor de lista."""
+    return _sin_oraciones(
+        texto, lambda oracion, _i, _todas: bool(_RE_DESCUENTO_QUE_NO_VA.search(_sin_tildes(oracion))))
+
+
+# Ronda del 14/12 (A1), decisión de Mateo: si el turno pasa a Candela y el cliente además preguntó
+# algo que el guion contesta («cuánto tardan en hacerlas?»), esa respuesta sale antes del pase.
+_RE_HABLA_DEL_PASE = re.compile(
+    r"\bcandela\b|\bte (?:va|van) a (?:contactar|escribir|responder|confirmar|atender)\b|\bte contact\w+"
+    r"|\ben breve\b|\ba la brevedad\b|\bte paso con\b|\bderiv\w+|\basesor\w*|\bun momento\b|\baguard\w+"
+    r"|\bya te (?:respondo|confirmo)\b|\b(?:te )?lo confirm\w+|\bsilencio\b|\bcompaner[oa]\b|\bequipo\b",
+    _A,
+)
+
+
+def respuestas_antes_del_pase(raw) -> list:
+    """Los párrafos del modelo que contestan algo y pueden salir antes del pase a Candela.
+
+    Sin preguntas, sin importes y sin nombrar el pase, a Candela ni una espera.
+    """
+    if not isinstance(raw, str):
+        return []
+    limpio = raw.replace("\u200b", "")
+    return [p for p in _parrafos_de_respuesta(limpio, {"continuacion_obligatoria": ""}, "")
+            if re.search(r"[a-zA-Z]", p) and not _RE_HABLA_DEL_PASE.search(_sin_tildes(p))]
+
+
 # Prueba del 21/11 (R27): cerró con «envío o taller?» y «crédito o débito?» juntas. El guion pide
 # una sola pregunta por mensaje: después de la de modalidad no va otra.
 _PREGUNTA_MODALIDAD_PLANA = "quisieras la opcion de envio o colocarlo en nuestro taller"

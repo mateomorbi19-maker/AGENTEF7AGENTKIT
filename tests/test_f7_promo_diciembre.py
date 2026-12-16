@@ -84,6 +84,12 @@ TAPIZADO_ENVIO = (
     "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE")
 
 
+def para(texto: str, vehiculo: str) -> str:
+    """El texto de Mateo con el vehículo después del importe (8/12, campaña del 6/12: C07)."""
+    importe = texto.split("tiene un valor de ", 1)[1].split(" ", 1)[0]
+    return texto.replace(importe, f"{importe} para tu {vehiculo}", 1)
+
+
 @pytest.fixture
 def diciembre(monkeypatch):
     monkeypatch.setattr(promo, "ahora", lambda: EN_DICIEMBRE)
@@ -152,10 +158,10 @@ def test_la_cuota_es_el_total_en_cuotas_dividido_3_y_para_arriba(total, cuota):
 # --- Los textos de Mateo --------------------------------------------------------------------
 
 @pytest.mark.parametrize("producto, modelo, modalidad, esperado", [
-    ("fundas", "Gol Trend", "caba", FUNDAS_TALLER + "\n\n" + PREGUNTA_TALLER),
-    ("tipo tapizado", "Cronos", "caba", TAPIZADO_TALLER + "\n\n" + PREGUNTA_TALLER),
-    ("fundas", "Gol Trend", "envio", FUNDAS_ENVIO + "\n\n" + PREGUNTA_ENVIO),
-    ("tipo tapizado", "Cronos", "envio", TAPIZADO_ENVIO + "\n\n" + PREGUNTA_ENVIO),
+    ("fundas", "Gol Trend", "caba", para(FUNDAS_TALLER, "Gol Trend") + "\n\n" + PREGUNTA_TALLER),
+    ("tipo tapizado", "Cronos", "caba", para(TAPIZADO_TALLER, "Cronos") + "\n\n" + PREGUNTA_TALLER),
+    ("fundas", "Gol Trend", "envio", para(FUNDAS_ENVIO, "Gol Trend") + "\n\n" + PREGUNTA_ENVIO),
+    ("tipo tapizado", "Cronos", "envio", para(TAPIZADO_ENVIO, "Cronos") + "\n\n" + PREGUNTA_ENVIO),
 ])
 def test_en_diciembre_el_juego_completo_sale_con_el_texto_de_mateo(diciembre, producto, modelo, modalidad, esperado):
     r, ctx = cotizacion([{"producto": producto, "modelo": modelo}], modalidad)
@@ -166,10 +172,10 @@ def test_en_diciembre_el_juego_completo_sale_con_el_texto_de_mateo(diciembre, pr
 
 
 @pytest.mark.parametrize("modalidad, metodo, esperado", [
-    ("caba", "transferencia", FUNDAS_TALLER + "\n\n" + PREGUNTA_TALLER),
-    ("caba", "efectivo", FUNDAS_TALLER + "\n\n" + PREGUNTA_TALLER),
-    ("caba", "cuotas", FUNDAS_TALLER + "\n\n" + PREGUNTA_TALLER),
-    ("envio", "cuotas", FUNDAS_ENVIO + "\n\n" + PREGUNTA_ENVIO),
+    ("caba", "transferencia", para(FUNDAS_TALLER, "Gol Trend") + "\n\n" + PREGUNTA_TALLER),
+    ("caba", "efectivo", para(FUNDAS_TALLER, "Gol Trend") + "\n\n" + PREGUNTA_TALLER),
+    ("caba", "cuotas", para(FUNDAS_TALLER, "Gol Trend") + "\n\n" + PREGUNTA_TALLER),
+    ("envio", "cuotas", para(FUNDAS_ENVIO, "Gol Trend") + "\n\n" + PREGUNTA_ENVIO),
 ])
 def test_el_texto_de_diciembre_ya_dice_como_se_paga_con_cualquier_medio(diciembre, modalidad, metodo, esperado):
     r, ctx = cotizacion([{"producto": "fundas", "modelo": "Gol Trend"}], modalidad, metodo=metodo)
@@ -202,20 +208,21 @@ def test_dos_vehiculos_en_el_taller_el_otro_con_el_valor_en_efectivo(diciembre):
 def test_la_comparacion_lleva_los_dos_textos_y_una_sola_pregunta():
     res = motor([{"producto": "fundas", "modelo": "Cronos"}, {"producto": "tipo tapizado", "modelo": "Cronos"}],
                 "caba", tipo="comparacion")
-    assert res["mensajes_cotizacion"] == [FUNDAS_TALLER, TAPIZADO_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert res["mensajes_cotizacion"] == [para(FUNDAS_TALLER, "Cronos"),
+                                          para(TAPIZADO_TALLER, "Cronos") + "\n\n" + PREGUNTA_TALLER]
 
 
 def test_otro_producto_va_en_su_mensaje_despues_del_texto_de_diciembre():
     res = motor([{"producto": "fundas", "modelo": "Gol Trend"}, {"producto": "alfombra", "modelo": "Gol Trend"}],
                 "envio")
-    assert res["mensajes_cotizacion"][0] == FUNDAS_ENVIO
+    assert res["mensajes_cotizacion"][0] == para(FUNDAS_ENVIO, "Gol Trend")
     assert res["mensajes_cotizacion"][1].endswith("\n\n" + PREGUNTA_ENVIO)
     assert "VALOR PROMOCIONAL" not in res["mensajes_cotizacion"][1]
 
 
 def test_un_combo_de_un_solo_juego_tambien_lleva_el_texto_de_diciembre():
     res = motor([{"producto": "fundas", "modelo": "Gol Trend"}], "envio", tipo="combo")
-    assert res["mensajes_cotizacion"] == [FUNDAS_ENVIO + "\n\n" + PREGUNTA_ENVIO]
+    assert res["mensajes_cotizacion"] == [para(FUNDAS_ENVIO, "Gol Trend") + "\n\n" + PREGUNTA_ENVIO]
 
 
 @pytest.mark.parametrize("consultas, modalidad", [
@@ -233,7 +240,8 @@ def test_lo_que_no_es_un_juego_completo_sale_como_siempre(consultas, modalidad):
 def test_desde_el_primero_de_enero_vuelve_el_texto_de_siempre(monkeypatch):
     monkeypatch.setattr(promo, "ahora", lambda: PRIMERO_DE_ENERO)
     r, ctx = cotizacion([{"producto": "fundas", "modelo": "Gol Trend"}], "envio")
-    assert globos(ctx) == [("cotizacion", COTIZACION_FUNDAS_ENVIO.format(importe="$363.000", vehiculo=""))]
+    assert globos(ctx) == [("cotizacion", COTIZACION_FUNDAS_ENVIO.format(importe="$363.000",
+                                                                         vehiculo=" para tu Gol Trend"))]
     assert r["pregunta_comercial_incluida"] is False
 
 
@@ -348,7 +356,7 @@ def test_en_produccion_elegir_como_pagar_pasa_a_candela_en_chatwoot(diciembre, t
     servicio = AtencionF7(canal, AlmacenEnMemoria(), modelo=modelo, leer_hojas=lector, carpeta_media=tmp_path,
                           pausa=0.0, dormir=lambda s: None)
     servicio.atender("27", "Hola, fundas para un Gol Trend con envío a Córdoba")
-    assert canal.mandado()[-1] == ("texto", FUNDAS_ENVIO + "\n\n" + PREGUNTA_ENVIO)
+    assert canal.mandado()[-1] == ("texto", para(FUNDAS_ENVIO, "Gol Trend") + "\n\n" + PREGUNTA_ENVIO)
 
     servicio.atender("27", "En 3 cuotas")
 

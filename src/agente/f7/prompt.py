@@ -53,6 +53,8 @@ _F_CANDELA = re.compile(
 )
 _F_MEDIO = re.compile(r"\b(efectivo|transferencia|tarjeta|credito|debito|cuotas?)\b", _A)
 _F_PREGUNTA_PRECIO = re.compile(r"\b(cuanto|precio\w*|valor|sale|salen|cuesta|cuestan|menos|descuento)\b", _A)
+_F_ENTRE_MEDIOS = re.compile(r"\b(diferencia\w*|lo mismo|igual|conviene)\b", _A)
+_F_FUNDAS_COMPARADAS = re.compile(r"\b(fundas?|tapizad\w*|tapiceria)\b", _A)
 _F_DESCUENTO = re.compile(r"\bdescuento\b|quiero pagar", _A)
 _F_OBJECIONES = re.compile(
     r"\b(caro|cara|costoso|desconfio)\b|sin senar|sin sena|antes de senar|ver" + _DOT + r"*persona"
@@ -241,7 +243,16 @@ _RX_FUNDA_COMPLETA = re.compile(
     r"|\btodo\s+(?:(?:de|en)\s+)?cuero\b|\bcuero\s+(?:entero|completo)\b",
     _A,
 )
-_RX_LA_SEGUNDA = re.compile(r"\bla\s+segunda\b|\bsegunda\s+opcion\b", _A)
+# Ronda del 14/12 (B3), decisión de Mateo: en el video comparativo van primero las fundas a medida y
+# después las tipo tapizado. «La primera» es fundas a medida; «la segunda» o «la última», tipo tapizado.
+_RX_LA_SEGUNDA = re.compile(
+    r"\b(?:la|las)\s+segundas?\b|\bsegunda\s+opcion\b|\b(?:la|las)\s+ultimas?\b|\bultima\s+opcion\b", _A)
+_RX_LA_PRIMERA = re.compile(r"\b(?:la|las)\s+primeras?\b|\bprimera\s+opcion\b", _A)
+# «no sé», «cuáles tenés?», «qué fundas hay?», «cómo son?»: no eligió.
+_RX_NO_SABE_CUAL = re.compile(
+    r"\bno\s+(?:se|entiendo|estoy\s+segur[oa])\b|\bcuales?\s+(?:tenes|tienen|hay|son|serian)\b"
+    r"|\bque\s+(?:fundas|opciones|tipos|modelos)\b|\bcomo\s+son\b", _A)
+_RX_NIEGA_FUNDAS = re.compile(r"\bno\s+(?:[a-z]+\s+){0,3}fundas?\b", _A)
 _RX_OTRO_PRODUCTO = re.compile(r"\balfombras?\b|\bvolantes?\b|\bbaul\b|\bcobertor(?:es)?\b|\btecho\b", _A)
 
 
@@ -307,6 +318,57 @@ def elige_tipo_tapizado(texto: object, las_dos_recien_ofrecidas: bool = False) -
     if _RX_OTRO_PRODUCTO.search(t):
         return False
     return bool(_RX_FUNDA_COMPLETA.search(t)) or (las_dos_recien_ofrecidas and bool(_RX_LA_SEGUNDA.search(t)))
+
+
+def elige_fundas_a_medida(texto: object, las_dos_recien_ofrecidas: bool = False) -> bool:
+    """¿El lote elige «la primera» de las dos fundas recién ofrecidas? Son las fundas a medida."""
+    t = _sin_tildes(texto)
+    if not las_dos_recien_ofrecidas or _RX_OTRO_PRODUCTO.search(t) or _RX_TIPO_TAPIZADO.search(t):
+        return False
+    return bool(_RX_LA_PRIMERA.search(t)) and not _RX_LA_SEGUNDA.search(t)
+
+
+def responde_sin_elegir_funda(texto: object) -> bool:
+    """A la pregunta del paso 1 bis: ¿pregunta la diferencia, duda, o dice «fundas» sin decir cuáles?
+
+    Ronda del 14/12 (B1, B2, B3), decisión de Mateo: ahí va siempre el video comparativo y la
+    pregunta «Cual de las dos opciones se adapta mas a lo que estas buscando?». No cuenta quien
+    elige cambiar el tapizado ni quien nombra «a medida» o «tipo tapizado».
+    """
+    t = _sin_tildes(texto)
+    if (ya_eligio_tapiceria(texto) or _RX_ELIGE_TAPICERIA.search(t) or _RX_NIEGA_FUNDAS.search(t)
+            or _RX_A_MEDIDA.search(t) or _RX_TIPO_TAPIZADO.search(t) or _RX_OTRO_PRODUCTO.search(t)):
+        return False
+    return bool(_RX_COMPARA_FUNDAS.search(t) or _RX_NO_SABE_CUAL.search(t) or _RX_FUNDAS.search(t)
+                or _RX_YA_DIJO_FUNDAS.search(t))
+
+
+# Campaña del 6/12 (C02), decisión de Mateo del 8/12: pidió «fundas tipo tapizado», se le hizo la
+# pregunta del paso 1 bis y contestó que quiere fundas («no no, fundas, no quiero retapizar»). Son
+# las tipo tapizado que pidió: el agente había seguido con las fundas a medida (video y precio).
+AVISO_FUNDAS_TIPO_TAPIZADO = "FUNDAS TIPO TAPIZADO"
+_RX_A_MEDIDA = re.compile(r"\ba\s+medida\b", _A)
+_RX_LAS_DOS = re.compile(r"\b(?:las|los)\s+dos\b|\bamb[ao]s\b", _A)
+
+
+def nombra_tipo_tapizado(texto: object) -> bool:
+    """¿El texto nombra las fundas tipo tapizado?"""
+    return bool(_RX_TIPO_TAPIZADO.search(_sin_tildes(texto)))
+
+
+def contesta_que_son_fundas(texto: object) -> bool:
+    """¿La respuesta a la pregunta del paso 1 bis elige fundas? No, si elige cambiar el tapizado, las
+    fundas a medida o pregunta la diferencia."""
+    t = _sin_tildes(texto)
+    if ya_eligio_tapiceria(texto) or _RX_A_MEDIDA.search(t) or _RX_COMPARA_FUNDAS.search(t):
+        return False
+    return bool(_RX_FUNDAS.search(t) or _RX_YA_DIJO_FUNDAS.search(t))
+
+
+def vuelve_a_las_fundas_a_medida(texto: object) -> bool:
+    """¿Nombra las fundas a medida o pide comparar las dos? Ahí las fundas ya no son solo las tipo tapizado."""
+    t = _sin_tildes(texto)
+    return bool(_RX_A_MEDIDA.search(t) or _RX_COMPARA_FUNDAS.search(t) or _RX_LAS_DOS.search(t))
 
 
 def pedido_de_material(texto: object, historial_humano=()) -> dict:
@@ -393,6 +455,11 @@ def clasificar_fase(texto: object) -> str:
     if _F_CANDELA.search(t):
         return "candela"
     if _F_MEDIO.search(t) and _F_PREGUNTA_PRECIO.search(t):
+        return "cotizacion"
+    # Re-prueba del 15/12 (B2): «que diferencia hay entre pagar por transferencia, efectivo o las
+    # cuotas?» entraba como multimedia por «diferencia», sin el bloque de cotización, y el modelo
+    # pasaba la charla a Candela. La diferencia entre medios de pago es una pregunta de precio.
+    if _F_MEDIO.search(t) and _F_ENTRE_MEDIOS.search(t) and not _F_FUNDAS_COMPARADAS.search(t):
         return "cotizacion"
     if _F_DESCUENTO.search(t):
         return "candela"
@@ -680,6 +747,32 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
             "de cuero, la segunda de las dos fundas) y las eligió. No hagas la pregunta del paso 1 bis ni vuelvas a "
             "preguntar cuál quiere: seguí el recorrido de fundas tipo tapizado (su material si todavía no lo vio, "
             "el modelo del vehículo si falta, la modalidad si falta y buscar_precio)."
+        )
+    # Ronda del 14/12 (B3): después del video comparativo eligió «la primera».
+    if entrada.get("fundas_a_medida_elegidas") is True:
+        contexto += (
+            "\n- FUNDAS A MEDIDA ELEGIDAS: al cliente se le mostraron las dos fundas y eligió la primera: son las "
+            "fundas a medida. No hagas la pregunta del paso 1 bis ni vuelvas a preguntar cuál quiere: seguí el "
+            "recorrido de fundas a medida (el modelo del vehículo si falta, la presentación con su video, la "
+            "modalidad si falta y buscar_precio con producto fundas). No cotices tipo tapizado."
+        )
+    # Ronda del 14/12 (A3): el cliente contesta la pregunta de envío o taller y el código no reconoció cuál.
+    if entrada.get("responde_modalidad") is True:
+        contexto += (
+            "\n- RESPUESTA A ENVÍO O TALLER: el cliente está contestando la pregunta de modalidad con sus palabras. "
+            "Si eligió una de las dos de cualquier forma («lo coloco ahí», «lo pongo con ustedes», «me lo traen»), "
+            "ya está decidido: no vuelvas a preguntar; llamá buscar_precio con esa modalidad (caba o envio) y "
+            "contestá además lo que haya preguntado en ese mensaje. Si no eligió (solo preguntó algo o dijo dónde "
+            "vive), no la inventes."
+        )
+    # Campaña del 6/12 (C02): pidió tipo tapizado y a la pregunta de retapizar contestó «fundas».
+    if entrada.get("fundas_tipo_tapizado") is True:
+        contexto += (
+            f"\n- {AVISO_FUNDAS_TIPO_TAPIZADO}: el cliente pidió fundas tipo tapizado y, a la pregunta del paso 1 bis, "
+            "contestó que quiere fundas, no cambiar el tapizado. Son las fundas tipo tapizado que pidió: seguí su "
+            "recorrido (su material si todavía no lo vio, el modelo del vehículo si falta, la modalidad si falta y "
+            "buscar_precio con producto tipo tapizado). Lo que pregunte de estas fundas (plazos, garantía) es de "
+            "tipo tapizado. No hagas la presentación de fundas a medida ni mandes su video, y no cotices fundas a medida."
         )
     if entrada.get("reenvio_pedido") is True:
         contexto += "\n" + _aviso_de_reenvio(entrada.get("multimedia_registrada"), metadatos)

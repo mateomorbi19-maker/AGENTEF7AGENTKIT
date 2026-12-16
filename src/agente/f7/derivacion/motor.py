@@ -19,7 +19,10 @@ import re
 
 DESTINO_ID = 3  # Mateo confirmó: Candela usa la cuenta Melanie (05/11/2026).
 MOTIVOS = ["avance_compra", "pago", "turno", "persona", "posventa", "revision_especial"]
-ACK = "La conversación quedó asignada a Candela para continuar con tu consulta."
+# Ronda del 14/12, pedido de Mateo: el aviso del pase no nombra a Candela ni dice «asignada»
+# (quedaba robótico). Hasta ese día era «La conversación quedó asignada a Candela para continuar
+# con tu consulta.». La frase es propuesta de Claude: Mateo la puede cambiar acá, en este renglón.
+ACK = "Aguardame un momento y ya te respondo"
 ERROR_PASE = "No pude completar el pase a Candela."
 
 _MAX_SEGURO = 2**53 - 1

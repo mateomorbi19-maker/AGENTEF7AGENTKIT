@@ -14,7 +14,7 @@ from agente.f7 import derivacion  # noqa: E402
 from agente.f7.derivacion import motor  # noqa: E402
 from agente.f7.local import ContextoTurno, SesionLocal  # noqa: E402
 
-ACK = "La conversación quedó asignada a Candela para continuar con tu consulta."
+ACK = "Aguardame un momento y ya te respondo"
 CANDELA = {"id": 3, "nombre": "Candela", "cuenta_chatwoot": "Melanie"}
 
 

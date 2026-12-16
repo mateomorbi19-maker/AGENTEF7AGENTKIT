@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from .motor import _rx, es_pregunta_de_anio, js_str, js_trim, nombre_limpio
+from .motor import _rx, es_pregunta_de_anio, js_str, js_trim, modelo_legible, nombre_limpio
 
 INSTRUCCIONES = (
     "Consultar cuánto sale con un medio de pago no es confirmar una compra. Si pide comprar, pagar, reservar, "
@@ -50,7 +50,9 @@ def _aclaracion(pendiente: dict) -> tuple[str, list]:
     """El texto que le pide la aclaración al cliente y los modelos que le ofrece en ese texto."""
     posibles = pendiente.get("opciones") or []
     # Corrección del 20/11 (campaña de pruebas): el nombre va sin la nota interna de la planilla.
-    opciones = [t for t in (_limpio(nombre_limpio(o["modelo"]) if o.get("modelo") is not None
+    # Ronda del 14/12 (D2, G1), decisión de Mateo: en lenguaje natural. Los vehículos van escritos como
+    # un nombre («Partner o Berlingo»), no con el rótulo en mayúsculas de la planilla.
+    opciones = [t for t in (_limpio(modelo_legible(nombre_limpio(o["modelo"])) if o.get("modelo") is not None
                                     else o.get("configuracion"))
                             for o in posibles) if t]
     conflicto = bool(_RX_CONFLICTO.search(js_str(pendiente.get("motivo") if pendiente.get("motivo") is not None
@@ -64,8 +66,9 @@ def _aclaracion(pendiente: dict) -> tuple[str, list]:
         # («De qué año es tu Renegade?»). El motor ya la trae así.
         texto = _limpio(pendiente.get("motivo"))
     else:
-        texto = _limpio(pendiente.get("motivo")) + (
-            f" Opción publicada: {opciones[0]}." if len(opciones) == 1 and not conflicto else "")
+        # Ronda del 14/12 (D2), decisión de Mateo: al cliente no le llegan referencias internas.
+        # Antes se agregaba «Opción publicada: …» con el rótulo de la planilla.
+        texto = _limpio(pendiente.get("motivo"))
     modelos = [] if conflicto else [o["modelo"] for o in posibles if o.get("modelo") is not None]
     return texto, modelos
 

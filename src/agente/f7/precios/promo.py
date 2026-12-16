@@ -69,6 +69,12 @@ TAPIZADO_ENVIO = (
     "También podes abonar en 3 cuotas de {cuota} cada una los dias miércoles viernes y sábado\n\n"
     "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE"
 )
+# Ronda del 14/12 (E1, E5), decisión de Mateo: si el cliente pregunta por las cuotas después de
+# recibir la cotización («En cuotas es lo mismo?»), se le contesta con la cotización en cuotas. Es la
+# oración de las cuotas de los textos de arriba, sola, más «con tarjeta de crédito» (Mateo, 14/12:
+# «Sí, es con tarjeta de crédito»). Con el vehículo nombrado empieza «Para tu Argo podes abonar…».
+CUOTAS = "Podes abonar en 3 cuotas de {cuota} cada una con tarjeta de crédito los días miércoles, viernes y sábado"
+CUOTAS_PARA = "Para tu {vehiculo} podes abonar en 3 cuotas de {cuota} cada una con tarjeta de crédito los días miércoles, viernes y sábado"
 # La pregunta con que cierra la cotización, según la modalidad. Va al final del último mensaje.
 PREGUNTA_TALLER = ("Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo "
                    "por transferencia?")
@@ -81,8 +87,13 @@ AVISO_PROMPT = (
     "medida y de tipo tapizado con el valor promocional, y ese mensaje ya termina con una pregunta: en el taller, "
     f"«{PREGUNTA_TALLER}»; con envío, «{PREGUNTA_ENVIO}». No agregues otra pregunta ni repitas valores. En esta "
     "promo las 3 cuotas de esos dos productos son los miércoles, viernes y sábado, con el valor por cuota de la "
-    "cotización, y no se menciona el 10% de descuento por transferencia: si preguntan por un descuento, invocá "
-    "derivar_humano/revision_especial."
+    "cotización, y no se menciona el 10% de descuento por transferencia ni un «valor de lista»: si preguntan por un "
+    "descuento, o por qué un medio sale más caro que otro, no lo expliques: invocá derivar_humano/revision_especial. "
+    "Las 3 cuotas son con tarjeta de crédito: si lo preguntan, decilo. Preguntar por las cuotas o por otro medio de "
+    "pago («en cuotas es lo mismo?», «cuánto queda en efectivo?», «qué diferencia hay entre transferencia y cuotas?») "
+    "no es elegir cómo pagar ni decidir la compra, y tampoco es preguntar por qué cambia el valor: no derives; llamá "
+    "buscar_precio una sola vez con ese metodo_pago (si nombra las cuotas, metodo_pago cuotas: la herramienta manda el "
+    "valor de las 3 cuotas) y contestá lo que preguntó."
 )
 
 
@@ -101,10 +112,19 @@ _RX_QUIERE_ENCARGAR = re.compile(r"\b(?:encarg\w*|compr\w*|senar|seno|senamos|re
 _RX_PREGUNTA_DE_PRECIO = re.compile(
     r"\b(?:cuanto|cuanta|cuantos|cuantas|precios?|sale|salen|cuesta|cuestan|total|descuentos?)\b"
     r"|\b(?:cual|que) (?:es |seria |sería )?(?:el )?valor\b")
+# Ronda del 14/12 (A2, A3, B2, E1, E5), decisión de Mateo: una pregunta que nombra las cuotas, la
+# transferencia o el efectivo («En cuotas es lo mismo?», «las 3 cuotas son con tarjeta de crédito?»,
+# «qué diferencia hay entre transferencia, efectivo y cuotas?») no elige cómo pagar: la contesta el
+# modelo. Antes pasaba a Candela sin respuesta.
+_RX_PREGUNTA_POR_EL_MEDIO = re.compile(
+    r"\b(?:lo mismo|igual|diferencias?|como (?:es|seria|son|funciona\w*|hago|se)|que tarjetas?|cual(?:es)?|se puede"
+    r"|puedo|podria|aceptan|toman|tienen|hay|interes(?:es)?|recargos?|sirve|son con|es con|vale)\b")
 _RX_NO_AVANZA = re.compile(r"\bno\b|\bmas adelante\b|\blo (?:pienso|voy a pensar)\b|\bpensarlo\b|\bte aviso\b")
 _RX_QUIERE_VISITAR = re.compile(
     r"\b(?:visit\w*|conocer\w*|ir a ver\w*|pasar a ver\w*|ir al taller|pasar por el taller|acercar\w*|me acerco"
-    r"|nos acercamos|quiero ir|quisiera ir|me gustaria ir|vamos a ir|voy a ir|paso por ahi)\b")
+    r"|nos acercamos|quiero ir|quisiera ir|me gustaria ir|vamos a ir|voy a ir|paso por ahi"
+    # Re-prueba del 15/12 (VE3): «listo, voy a verlas». Con «las» son las fundas: va a ir a verlas.
+    r"|(?:voy|vamos|paso|pasamos|ire|iria) a verl[ao]s)\b")
 _RX_DIA_U_HORA = re.compile(
     r"\b(?:hoy|manana|pasado|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|semana|finde|a las"
     r"|\d{1,2} ?(?:hs|h)|\d{1,2} \d{2})\b")
@@ -117,21 +137,60 @@ def _plano(texto) -> str:
     return " ".join("".join(c if c.isalnum() else " " for c in sin).split())
 
 
+def con_la_pregunta(cotizacion) -> bool:
+    """¿La última cotización dejó hecha la pregunta de la promo?
+
+    Vale también después de la cotización en cuotas que se manda sola (14/12): la pregunta salió con
+    la cotización anterior y sigue sin contestar.
+    """
+    resultado = (cotizacion.get("resultado") or {}) if isinstance(cotizacion, dict) else {}
+    return resultado.get("pregunta_comercial_incluida") is True or resultado.get("pregunta_de_la_promo_pendiente") is True
+
+
 def respuesta_a_la_pregunta(texto, cotizacion) -> str | None:
     """«pagar», «visitar» o None: qué contestó el cliente a la pregunta de la última cotización.
 
     `cotizacion` es la última cotización aceptada de la conversación (la fila del registro de
     buscar_precio). Si no terminó con la pregunta de la promo, None.
     """
-    if not isinstance(cotizacion, dict) or (cotizacion.get("resultado") or {}).get("pregunta_comercial_incluida") is not True:
+    if not con_la_pregunta(cotizacion):
         return None
     plano = _plano(texto)
     if not plano or _RX_PREGUNTA_DE_PRECIO.search(plano):
         return None
-    if _RX_MEDIO_ELEGIDO.search(plano) or (_RX_QUIERE_ENCARGAR.search(plano) and not _RX_NO_AVANZA.search(plano)):
+    if _RX_QUIERE_ENCARGAR.search(plano) and not _RX_NO_AVANZA.search(plano):
+        return "pagar"
+    pregunta = "?" in texto or "¿" in texto or bool(_RX_PREGUNTA_POR_EL_MEDIO.search(plano))
+    if _RX_MEDIO_ELEGIDO.search(plano) and not pregunta:
         return "pagar"
     taller = (cotizacion.get("pedido") or {}).get("modalidad") == "caba"
     if (taller and _RX_QUIERE_VISITAR.search(plano) and not _RX_DIA_U_HORA.search(plano)
             and not _RX_NO_AVANZA.search(plano)):
         return "visitar"
     return None
+
+
+# Campaña del 6/12 (C03), decisión de Mateo del 8/12: con las dos fundas cotizadas y la pregunta de
+# la promo al final, el cliente elige una («me gustan más las completas»). No se cotiza de nuevo: va
+# la pregunta con que terminó la cotización. Si además pregunta algo, lo contesta el modelo.
+_RX_OTRA_PREGUNTA = re.compile(r"\b(?:cuando|donde|como|cual|cuales|que tal|tardan?|demora\w*|hay)\b")
+
+
+def pregunta_de(cotizacion) -> str:
+    """La pregunta con que terminó la cotización: la del taller o la del envío."""
+    pedido = (cotizacion or {}).get("pedido") if isinstance(cotizacion, dict) else None
+    return PREGUNTA_TALLER if (pedido or {}).get("modalidad") == "caba" else PREGUNTA_ENVIO
+
+
+def eligio_lo_cotizado(texto, cotizacion, producto: str) -> bool:
+    """¿El cliente eligió `producto`, ya cotizado con la pregunta de la promo, sin preguntar nada más?"""
+    if not isinstance(cotizacion, dict):
+        return False
+    resultado = cotizacion.get("resultado") or {}
+    if not con_la_pregunta(cotizacion):
+        return False
+    cotizado = any(isinstance(item, dict) and item.get("producto") == producto and item.get("estado") == "cotizado"
+                   for item in resultado.get("items") or [])
+    plano = _plano(texto)
+    return (cotizado and bool(plano) and "?" not in (texto or "")
+            and not _RX_PREGUNTA_DE_PRECIO.search(plano) and not _RX_OTRA_PREGUNTA.search(plano))

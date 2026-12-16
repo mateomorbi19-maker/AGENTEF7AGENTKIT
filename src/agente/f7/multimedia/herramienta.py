@@ -409,8 +409,30 @@ def _regla_de_comparacion(solicitudes, contexto: ContextoTurno):
     return resto, [cambio], INDICACION_FUNDAS_A_MEDIDA
 
 
+def _regla_de_tipo_tapizado(solicitudes, contexto: ContextoTurno):
+    """Campaña del 6/12 (C02), decisión de Mateo del 8/12: pidió fundas tipo tapizado y a la pregunta de
+    retapizar contestó «fundas». El material de fundas que pida el modelo sale de tipo tapizado. Si pide
+    las dos, no se toca."""
+    if not getattr(contexto, "fundas_tipo_tapizado", False) or not isinstance(solicitudes, list):
+        return solicitudes, []
+    productos = [s.get("producto") for s in solicitudes if isinstance(s, dict)]
+    if "tipo tapizado" in productos:
+        return solicitudes, []
+    nuevas, cambios = [], []
+    for i, s in enumerate(solicitudes):
+        if isinstance(s, dict) and s.get("producto") == "fundas" and s.get("contenido") != "comparacion":
+            s = {**s, "producto": "tipo tapizado"}
+            cambios.append({"solicitud_indice": i, "pedido": "fundas", "enviado": "tipo tapizado"})
+        nuevas.append(s)
+    return nuevas, cambios
+
+
 def ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
     """enviar_multimedia con las decisiones del 21/11 (ver `_regla_de_comparacion` y `_regla_de_fotos`)."""
+    try:
+        solicitudes, por_tipo_tapizado = _regla_de_tipo_tapizado(solicitudes, contexto)
+    except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
+        por_tipo_tapizado = []
     try:
         solicitudes, sin_comparar, indicacion_fundas = _regla_de_comparacion(solicitudes, contexto)
     except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
@@ -419,7 +441,7 @@ def ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
         solicitudes, cambios, indicacion = _regla_de_fotos(solicitudes, contexto, cargar_catalogo())
     except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
         cambios, indicacion = [], None
-    cambios = sin_comparar + cambios
+    cambios = por_tipo_tapizado + sin_comparar + cambios
     indicacion = " ".join(i for i in (indicacion_fundas, indicacion) if i) or None
     resultado = _ejecutar(solicitudes, contexto)
     if isinstance(resultado, dict) and "error" not in resultado:

@@ -327,6 +327,23 @@ def _sin_tipo_tapizado_no_pedido(pedido, contexto: ContextoTurno):
     return nuevo
 
 
+def _fundas_que_son_tipo_tapizado(pedido, contexto: ContextoTurno):
+    """Campaña del 6/12 (C02), decisión de Mateo del 8/12: pidió fundas tipo tapizado y a la pregunta
+    de retapizar contestó «fundas». Si el modelo cotiza fundas a medida, se cotizan las tipo tapizado.
+    Si pidió las dos (una comparación), no se toca."""
+    if not getattr(contexto, "fundas_tipo_tapizado", False) or not isinstance(pedido, dict):
+        return pedido
+    consultas = pedido.get("consultas")
+    if not isinstance(consultas, list):
+        return pedido
+    productos = [c.get("producto") for c in consultas if isinstance(c, dict)]
+    if "fundas" not in productos or "tipo tapizado" in productos:
+        return pedido
+    return {**pedido, "consultas": [{**c, "producto": "tipo tapizado"}
+                                    if isinstance(c, dict) and c.get("producto") == "fundas" else c
+                                    for c in consultas]}
+
+
 def ejecutar(pedido, contexto: ContextoTurno, *,
              leer_hojas: Callable[[list[str]], list[dict]] | None = None) -> dict:
     """Corre buscar_precio con el pedido del modelo. Devuelve el objeto que ve el modelo.
@@ -335,6 +352,7 @@ def ejecutar(pedido, contexto: ContextoTurno, *,
     """
     try:
         pedido = _sin_tipo_tapizado_no_pedido(pedido, contexto)
+        pedido = _fundas_que_son_tipo_tapizado(pedido, contexto)
     except Exception:  # la regla no puede romper la herramienta
         pass
     try:
@@ -354,6 +372,13 @@ def ejecutar(pedido, contexto: ContextoTurno, *,
 def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None = None) -> dict:
     inicio = time.monotonic()
     sesion = contexto.sesion
+    # Ronda del 14/12 (A3), decisión de Mateo: el cliente eligió envío o taller a su manera y el
+    # código no lo reconoció. Si está contestando esa pregunta, vale la modalidad que leyó el modelo.
+    if (contexto.modalidad_confirmada not in ("caba", "envio")
+            and getattr(contexto, "acepta_modalidad_del_modelo", False)
+            and isinstance(pedido, dict) and pedido.get("modalidad") in ("caba", "envio")
+            and getattr(contexto, "modalidad_que_debe_coincidir", None) in (None, pedido["modalidad"])):
+        contexto.modalidad_confirmada = pedido["modalidad"]
     raw = {"pedido": pedido, "account_id": contexto.account_id, "conversation_id": contexto.conversation_id,
            "solicitud_id": contexto.solicitud_id("precios-v1"), "modo": contexto.modo,
            "modalidad_confirmada": contexto.modalidad_confirmada, "context_guard": True}
@@ -377,8 +402,13 @@ def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None 
         sheets = leer_hojas(n["hojas"])
         # Corrección del 20/11 (campaña de pruebas): el motor recibe las opciones ya ofrecidas.
         # 1/12: hasta el 31/12 el juego completo de fundas y tipo tapizado va con los textos de la promo.
+        # 8/12: el vehículo se nombra como lo escribió el cliente en sus mensajes.
         res = cotizar(entrada, sheets, _ahora_iso(), _ya_ofrecidas(memoria),
-                      cabina_cliente=_cabina_del_turno(contexto.texto_cliente), promo=promo.vigente())
+                      cabina_cliente=_cabina_del_turno(contexto.texto_cliente), promo=promo.vigente(),
+                      textos_cliente=getattr(contexto, "textos_cliente", ()),
+                      # Ronda del 14/12 (E1, E5): si ya recibió una cotización con la pregunta de la
+                      # promo y ahora pide las cuotas, va solo la cotización en cuotas.
+                      solo_cuotas=promo.con_la_pregunta(ultima_cotizacion_aceptada(contexto.sesion)))
     except Exception:
         return _error_de_consulta()
 
@@ -404,6 +434,22 @@ def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None 
     except Exception:
         return resumir_para_agente(res, {"estado": "desconocido", "motivo": "persistencia_no_confirmada_no_reintentar"},
                                    entrada)
+
+    if (previo is not None and previo.get("pedido") != _copia_json(entrada)
+            and solicitud_id in contexto.precios_del_turno and previo.get("estado") in ("aceptado", "omitido")):
+        # Re-prueba del 15/12 (B2): preguntó por dos medios de pago («qué diferencia hay entre
+        # transferencia, efectivo o las cuotas?») y el modelo consultó dos veces en el mismo turno. La
+        # segunda consulta no es un reintento: es otro pedido. Antes salía «No pude confirmar el envío
+        # de la cotización. Esa parte necesita revisión del equipo». Ahora ocupa el lugar de la primera.
+        fila = {"account_id": 1, "conversation_id": ctx["contexto"]["conversation_id"],
+                "solicitud_id": solicitud_id, "owner_execution": dueno, "pedido": _copia_json(entrada),
+                "resultado": _como_jsonb(_copia_json(res)), "estado": "reservado",
+                "chatwoot_message_id": None, "motivo": None}
+        if previo.get("estado") == "aceptado":
+            contexto.precios_anteriores.append(previo)
+        registro[solicitud_id] = fila
+        previo = None
+    contexto.precios_del_turno.add(solicitud_id)
 
     if previo is not None:
         # «Resolver repeticion».
@@ -459,6 +505,8 @@ def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None 
     # Corrección del 20/11 (campaña de pruebas): la misma cotización no se manda dos veces en la
     # conversación. Si el texto es idéntico al de la última aceptada, se omite.
     repetida = _ultima_aceptada(sesion, solicitud_id)
+    if contexto.precios_anteriores:
+        repetida = contexto.precios_anteriores[-1]  # la que este mismo turno ya mandó
     if repetida is not None and (repetida.get("resultado") or {}).get("mensaje_cotizacion") == mensaje:
         return devolver_envio({"estado": "omitido", "motivo": "cotizacion_ya_enviada",
                                "chatwoot_message_id": repetida.get("chatwoot_message_id")})

@@ -122,14 +122,12 @@ def test_la_variante_que_nombro_el_cliente_se_elige_sola():
     assert nombres(buscar("ecosport", FILAS)) == {"ECO SPORT"}
 
 
-@pytest.mark.parametrize("texto, incluye", [
-    # Dos modelos nombrados.
-    ("gol saveiro", {"GOL", "Saveiro DOBLE CABINA"}),
-])
-def test_ante_la_duda_ofrece_opciones(texto, incluye):
-    r = buscar(texto, FILAS)
-    assert r["estado"] == "opciones", r
-    assert incluye <= nombres(r)
+def test_un_nombre_de_dos_modelos_de_la_misma_marca_es_el_de_la_ultima_palabra():
+    # Ronda del 14/12 (G1), decisión de Mateo: «Sandero Stepway» preguntaba «SANDERO o STEPWEEY?».
+    # No se ofrece la lista: el vehículo es el de la última palabra. Antes «gol saveiro» ofrecía
+    # «Saveiro DOBLE CABINA o GOL…».
+    r = buscar("gol saveiro", FILAS)
+    assert r["estado"] == "candidatas" and nombres(r) == {"Saveiro DOBLE CABINA"}
 
 
 def test_muy_mal_escrito_pide_que_lo_repita():

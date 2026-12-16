@@ -31,7 +31,8 @@ from . import derivacion
 from .herramientas import crear_herramientas
 from .multimedia import herramienta as multimedia
 from .local import ContextoTurno, Globo, SesionLocal
-from .modalidad import preparar_estado
+from .modalidad import nombra_la_modalidad, preparar_estado, puede_ser_eleccion
+from .modalidad import respuesta_a_la_pregunta as modalidad_dicha_con_libertad
 from .partir import partir_respuesta_f7, separar_frases
 from .precios import herramienta as precios
 from .precios import promo
@@ -39,21 +40,26 @@ from .prompt import (
     RUTA_PROMPT,
     catalogo_del_guion,
     clasificar_fase,
+    contesta_que_son_fundas,
     ensamblar_prompt,
     frases_de_ubicacion_y_horario,
     frases_del_guion,
     fecha_buenos_aires,
+    elige_fundas_a_medida,
     elige_tipo_tapizado,
     frases_paso_1,
     frases_paso_1bis,
     leer_bloques,
     nombra_producto,
     pide_ver_productos,
+    responde_sin_elegir_funda,
     leer_metadatos_catalogo,
     interesa_comparar,
     nombra_fundas,
     nombra_tapizado,
+    nombra_tipo_tapizado,
     pedido_de_material,
+    vuelve_a_las_fundas_a_medida,
 )
 from .salida import (
     MOTIVO_DERIVACION_CONTROL,
@@ -65,8 +71,10 @@ from .salida import (
     reparar_memoria_comercial,
     sin_pregunta_de_retapizar,
     requiere_revision_comercial,
+    respuestas_antes_del_pase,
     salida_comercial_confirmada,
     sin_afirmar_disponibilidad,
+    sin_descuento_por_transferencia,
     sin_negar_fotos,
     sin_pregunta_de_comparacion,
     texto_para_memoria,
@@ -93,6 +101,23 @@ PRESENTACION_FUNDAS = ("Cada funda se realiza a medida y por encargo para cada b
 VIDEO_PRESENTACION_FUNDAS = "MP02"
 VIDEO_COMPARATIVO = "MP01"
 VIDEO_TIPO_TAPIZADO = "TT01"
+# La pregunta que va después del video comparativo (paso 4 del guion), por si el guion no la trae.
+PREGUNTA_DE_COMPARACION = "Cual de las dos opciones se adapta mas a lo que estas buscando?"
+# Cómo se reconoce, en lo que dijo el agente, la pregunta de envío o taller (paso 3 del guion).
+_RX_LAS_OTRAS_FUNDAS = re.compile(r"\b(?:otr[ao]s?|primer[ao]s?|comunes|simples|economicas?|baratas?)\b")
+_RX_MEDIO_DE_PAGO = re.compile(r"\b(?:efectivo|transferencia|tarjeta|credito|debito|cuotas?|pag\w+)\b")
+
+
+def _deja_el_tipo_tapizado(texto: str) -> bool:
+    """¿El cliente, que había elegido tipo tapizado, vuelve a las fundas a medida, a las otras o a comparar?
+    Comparar medios de pago («qué diferencia hay entre transferencia y cuotas?») no cuenta."""
+    plano = _plano(texto)
+    if _RX_LAS_OTRAS_FUNDAS.search(plano):
+        return True
+    return vuelve_a_las_fundas_a_medida(texto) and not _RX_MEDIO_DE_PAGO.search(plano)
+
+
+MARCA_PREGUNTA_MODALIDAD = "envio o colocarlo en nuestro taller"
 # Repetición de la conversación 14 (25/11): el mismo mensaje no sale dos veces en este lapso.
 REPETICION_SEGUNDOS = 90
 LOS_CUATRO_PRODUCTOS = ("fundas", "tipo tapizado", "alfombra", "cubrevolante")
@@ -339,13 +364,38 @@ class AgenteF7:
 
         # e. Modalidad: los últimos 30 mensajes del cliente ya con el lote.
         historial = (humanos_previos + [texto])[-HISTORIAL_HUMANO:]
+        # Ronda del 14/12 (A3), decisión de Mateo: qué mensajes del cliente contestan la pregunta de
+        # envío o taller (lo anterior que dijo el agente fue esa pregunta). Esos se leen con más libertad.
+        tras_pregunta, anterior = [], ""
+        for rol, t in [*self.memoria, ("human", texto)]:
+            if rol == "human":
+                tras_pregunta.append(MARCA_PREGUNTA_MODALIDAD in _plano(anterior))
+            else:
+                anterior = t
         estado = preparar_estado(
             {"key": f"1:{sesion.conversation_id}:{sesion.epoca}", "texto": texto},
             len(humanos_previos),
             list(sesion.multimedia_registrada),
             historial,
+            tras_pregunta[-HISTORIAL_HUMANO:],
         )
         modalidad = estado["modalidad_confirmada"]
+        # La modalidad que en un turno anterior leyó el modelo (ver más abajo) sigue valiendo mientras
+        # el cliente no vuelva a nombrar el envío o el taller.
+        leida = sesion.registro("turno").get("modalidad_leida") or {}
+        if modalidad != "sin_confirmar" or leida.get("epoca") != sesion.epoca or any(
+                nombra_la_modalidad(t) for t in (humanos_previos + [texto])[leida.get("n") or 0:]):
+            sesion.registro("turno").pop("modalidad_leida", None)
+        elif leida.get("valor") in ("caba", "envio"):
+            modalidad = estado["modalidad_confirmada"] = leida["valor"]
+        responde_modalidad = bool(tras_pregunta[-1]) and modalidad == "sin_confirmar" and puede_ser_eleccion(texto)
+        # Re-prueba del 15/12 (VE2): «hola fundas para clio mio, las coloco ahi». Lo dijo antes de que
+        # se lo pregunten. Vale si la lectura libre del código y la del modelo coinciden.
+        modalidad_libre = None
+        if modalidad == "sin_confirmar" and not responde_modalidad and puede_ser_eleccion(texto):
+            modalidad_libre = modalidad_dicha_con_libertad(texto)
+            responde_modalidad = modalidad_libre in ("caba", "envio")
+        estado["responde_modalidad"] = responde_modalidad
         detalle["modalidad"] = modalidad
 
         # f. Prompt del turno, leído del archivo en cada mensaje.
@@ -376,7 +426,11 @@ class AgenteF7:
         ofrecido = any("tipo tapizado" in d for d in dicho) or any(
             r.get("asset_id") in (VIDEO_COMPARATIVO, VIDEO_TIPO_TAPIZADO) and r.get("aceptado")
             for r in sesion.multimedia_registrada)
-        elegido = ofrecido and elige_tipo_tapizado(texto, self._las_dos_recien_ofrecidas(sesion, dicho))
+        las_dos = self._las_dos_recien_ofrecidas(sesion, dicho) and not tras_pregunta[-1]
+        elegido = ofrecido and elige_tipo_tapizado(texto, las_dos)
+        # Ronda del 14/12 (B3), decisión de Mateo: «la primera» de las dos fundas es fundas a medida.
+        estado["fundas_a_medida_elegidas"] = detalle["fundas_a_medida_elegidas"] = (
+            not elegido and elige_fundas_a_medida(texto, las_dos))
         estado["tipo_tapizado_elegido"] = detalle["tipo_tapizado_elegido"] = elegido
         if elegido:
             estado["pregunta_tapizado_pendiente"] = detalle["pregunta_tapizado_pendiente"] = False
@@ -386,6 +440,24 @@ class AgenteF7:
         ya_la_hizo = bool(pregunta_1bis) and any(_plano(pregunta_1bis)[:40] in d for d in dicho)
         # La pregunta de retapizar corresponde una sola vez, a quien nombró tapizar o tapizado.
         corresponde_retapizar = not ya_la_hizo and not elegido and any(nombra_tapizado(t) for t in del_cliente)
+        # Campaña del 6/12 (C02), decisión de Mateo del 8/12: pidió fundas tipo tapizado y a la pregunta
+        # de retapizar contestó que quiere fundas. Son las tipo tapizado: su video y su precio.
+        fundas_tt = self._fundas_tipo_tapizado(texto, bloques)
+        # Re-prueba del 15/12 (B2): eligió tipo tapizado («la segunda») y, al elegir el taller, el
+        # modelo cotizó también las fundas a medida. La elección sigue valiendo hasta que nombre las
+        # fundas a medida, las otras o pida comparar.
+        eleccion = sesion.registro("turno").get("tipo_tapizado_elegido") or {}
+        if elegido:
+            sesion.registro("turno")["tipo_tapizado_elegido"] = {
+                "epoca": sesion.epoca, "n": len(humanos_previos) + 1}
+        elif eleccion.get("epoca") != sesion.epoca or estado["fundas_a_medida_elegidas"] or any(
+                _deja_el_tipo_tapizado(t) for t in (humanos_previos + [texto])[eleccion.get("n") or 0:]):
+            sesion.registro("turno").pop("tipo_tapizado_elegido", None)
+        else:
+            fundas_tt = True
+        estado["fundas_tipo_tapizado"] = detalle["fundas_tipo_tapizado"] = fundas_tt
+        if fundas_tt:
+            estado["fundas_son_a_medida"] = False
         # - La lista de productos: la pregunta del paso 1 y la lista van una sola vez cada una.
         del_paso_1 = frases_paso_1(bloques)
         pregunta_1 = del_paso_1[0] if del_paso_1 else None
@@ -425,6 +497,11 @@ class AgenteF7:
             reenvio_solo_marcado=not (pedido["reenvio"] or pedido["pide_envio"]),
             texto_cliente=texto,
             comparacion_permitida=comparacion_permitida,
+            # Campaña del 6/12 (C05 y C07): la cotización nombra el vehículo como lo nombró el cliente.
+            textos_cliente=tuple(del_cliente),
+            fundas_tipo_tapizado=fundas_tt,
+            acepta_modalidad_del_modelo=responde_modalidad,
+            modalidad_que_debe_coincidir=modalidad_libre,
             # Pidió el video de «tipo tapizado» y recibió la pregunta del paso 1 bis: sale ese.
             producto_pendiente=(
                 "tipo tapizado"
@@ -434,9 +511,29 @@ class AgenteF7:
         # Decisión de Mateo del 1/12 (promo de diciembre): la respuesta a la pregunta con que cierra la
         # cotización la resuelve el código, sin el modelo. Elegir cómo pagar o encargar pasa a Candela;
         # querer visitar el taller trae la dirección, el horario y el link del guion.
-        respuesta = promo.respuesta_a_la_pregunta(texto, precios.ultima_cotizacion_aceptada(sesion))
+        cotizacion = precios.ultima_cotizacion_aceptada(sesion)
+        respuesta = promo.respuesta_a_la_pregunta(texto, cotizacion)
+        # Campaña del 6/12 (C03), decisión de Mateo del 8/12: con las dos fundas cotizadas, «me gustan
+        # más las completas» elige el tipo tapizado y el agente sigue con la pregunta de la cotización.
+        if respuesta is None and elegido and promo.eligio_lo_cotizado(texto, cotizacion, "tipo tapizado"):
+            respuesta = "repreguntar"
+        # Re-prueba del 15/12 (VB3): lo mismo con las fundas a medida. Ya las tenía cotizadas, pidió
+        # comparar y contestó «me quedo con las primeras»: quedaba sin respuesta.
+        if (respuesta is None and estado["fundas_a_medida_elegidas"]
+                and promo.eligio_lo_cotizado(texto, cotizacion, "fundas")):
+            respuesta = "repreguntar"
         if respuesta:
-            return self._responder_a_la_promo(respuesta, texto, contexto, bloques, detalle, resultado)
+            return self._responder_a_la_promo(respuesta, texto, contexto, bloques, detalle, resultado, cotizacion)
+        # Ronda del 14/12 (B1, B2, B3), decisión de Mateo: a la pregunta de retapizar el cliente
+        # preguntó la diferencia, dudó o dijo «fundas» sin decir cuáles. Va siempre el video comparativo
+        # y «Cual de las dos opciones se adapta mas a lo que estas buscando?», sin el modelo.
+        if (pregunta_1bis and not fundas_tt and dicho and _plano(pregunta_1bis)[:40] in dicho[-1]
+                and responde_sin_elegir_funda(texto)
+                and not any(r.get("asset_id") == VIDEO_COMPARATIVO and r.get("aceptado")
+                            for r in sesion.multimedia_registrada)):
+            comparado = self._comparar_las_fundas(texto, contexto, bloques, detalle, resultado)
+            if comparado is not None:
+                return comparado
 
         pasos: list = []
         herramientas = crear_herramientas(contexto, pasos, leer_hojas=self.leer_hojas)
@@ -487,6 +584,11 @@ class AgenteF7:
 
         raw = _texto_de(respuesta)
         detalle["salida_modelo"] = raw
+        if contexto.modalidad_confirmada != modalidad and contexto.modalidad_confirmada in ("caba", "envio"):
+            # Ronda del 14/12 (A3): buscar_precio aceptó la modalidad que leyó el modelo. Queda anotada.
+            sesion.registro("turno")["modalidad_leida"] = {
+                "valor": contexto.modalidad_confirmada, "epoca": sesion.epoca, "n": len(humanos_previos) + 1}
+            detalle["modalidad_leida_por_el_modelo"] = contexto.modalidad_confirmada
 
         # La memoria de n8n guarda el lote y la salida cruda apenas termina el
         # modelo; la reparación de abajo la cambia por la salida segura.
@@ -550,6 +652,8 @@ class AgenteF7:
                 if escrito != antes and "retapizar" not in sacadas:
                     sacadas.append("retapizar")
             escrito = una_sola_pregunta(escrito)
+            if promo.vigente():
+                escrito = sin_descuento_por_transferencia(escrito)  # D1 (14/12)
             return forzada or escrito
 
         sacadas: list[str] = []
@@ -599,6 +703,12 @@ class AgenteF7:
             if salida_final:
                 detalle["texto_no_enviado_por_humano"] = salida_final
             detalle["nota"] = "El bot quedó pausado: la conversación pasó a Candela (etiqueta «humano»)."
+            # Ronda del 14/12 (A1), decisión de Mateo: si además del motivo del pase el cliente preguntó
+            # algo que el guion contesta, esa respuesta le llega antes del aviso del pase.
+            antes_del_pase = self._responder_antes_del_pase(raw, texto, bloques, sesion, corregir)
+            if antes_del_pase:
+                detalle["respuesta_antes_del_pase"] = antes_del_pase
+                self.memoria[-1] = ("ai", "\n\n".join([*antes_del_pase, self.memoria[-1][1]]).strip())
         else:
             self._material_antes_de_cotizar(contexto, pasos, detalle, raw)
             # Repetición de la conversación 14 (25/11): después de la lista de productos dijo «sí, por
@@ -629,13 +739,14 @@ class AgenteF7:
             # Conversación 14 (24/11): la dirección, el horario y el link van cada uno en su mensaje,
             # aunque el modelo los escriba en renglones seguidos.
             fijas = [frase for _, frase in frases_de_ubicacion_y_horario(bloques)]
-            partes = partir_respuesta_f7(separar_frases(salida_final, fijas))
+            partes = self._sin_repetidas(partir_respuesta_f7(separar_frases(salida_final, fijas)), literales)
             # La presentación de fundas va una sola vez y siempre junto a su video.
             ya_presentado = any(_presenta_fundas(t) for rol, t in self.memoria[:-2] if rol == "ai")
             video_en_turno = any(g.tipo == "multimedia" and g.datos.get("asset_id") == VIDEO_PRESENTACION_FUNDAS
                                  for g in sesion.salientes)
-            if ya_presentado:
-                partes = [p for p in partes if not _es_parte_de_presentacion(p)]  # no se repite
+            if ya_presentado or fundas_tt:
+                # No se repite. C02 (8/12): con las fundas tipo tapizado tampoco va la de fundas a medida.
+                partes = [p for p in partes if not _es_parte_de_presentacion(p)]
             elif (_presenta_fundas(raw) or (video_en_turno and detalle.get("fase") != "multimedia")
                   or detalle.get("presentacion_automatica")):
                 # Escribió la presentación, o mandó el video de presentación sin presentar
@@ -643,12 +754,12 @@ class AgenteF7:
                 # cotizando fundas a medida sin haberlas presentado nunca.
                 partes = self._presentacion_con_video(partes, contexto, pasos, detalle)
             for parte in partes:
-                sesion.mandar("texto", parte)
+                self._mandar_texto(sesion, parte)
             # Prueba del 21/11 (R20): el horario y la dirección tienen frase fija en el guion. Si el
             # cliente los preguntó y en este turno no salieron, van igual.
             for frase in self._frases_fijas_que_faltan(texto, bloques, sesion):
                 for parte in partir_respuesta_f7(frase):
-                    sesion.mandar("texto", parte)
+                    self._mandar_texto(sesion, parte)
                 self.memoria[-1] = ("ai", (frase + "\n\n" + self.memoria[-1][1]).strip())
             # Corrección del 20/11 (campaña de pruebas): buscar_precio no repite una cotización que
             # ya mandó. Si por eso el turno iba a quedar en silencio, el cliente la pidió de nuevo:
@@ -674,13 +785,18 @@ class AgenteF7:
                 )
         return resultado()
 
-    def _responder_a_la_promo(self, respuesta, texto, contexto, bloques, detalle, resultado) -> ResultadoTurno:
+    def _responder_a_la_promo(self, respuesta, texto, contexto, bloques, detalle, resultado,
+                              cotizacion=None) -> ResultadoTurno:
         """Contesta la pregunta de la promo de diciembre sin el modelo (decisión de Mateo del 1/12)."""
         detalle["respuesta_a_la_promo"] = respuesta
         dicho = ""
         if respuesta == "pagar":
             detalle["derivacion_por_promo"] = {
                 "motivo": "avance_compra", "resultado": derivacion.ejecutar("avance_compra", contexto)}
+        elif respuesta == "repreguntar":
+            # C03 (8/12): eligió una de las fundas ya cotizadas. Va la pregunta de su cotización.
+            dicho = promo.pregunta_de(cotizacion)
+            self.sesion.mandar("texto", dicho)
         else:
             frases = [frase for _, frase in frases_de_ubicacion_y_horario(bloques)]
             for frase in frases:
@@ -691,6 +807,78 @@ class AgenteF7:
         self.memoria.append(("ai", dicho))
         return resultado()
 
+    @staticmethod
+    def _mandar_texto(sesion, parte: str) -> bool:
+        """Manda un texto, salvo que en este turno ya haya salido uno igual.
+
+        Ronda del 14/12 (D6), decisión de Mateo: «Hacemos envíos a todo el país…» salió dos veces
+        seguidas, una con tildes y otra sin. El mismo mensaje no sale dos veces.
+        """
+        llano = _plano(parte)
+        if llano and any(g.tipo != "multimedia" and _plano(g.texto) == llano for g in sesion.salientes):
+            return False
+        sesion.mandar("texto", parte)
+        return True
+
+    @staticmethod
+    def _sin_repetidas(partes: list[str], literales) -> list[str]:
+        """Las partes sin las que dicen lo mismo. De dos iguales queda la que está escrita como en el guion."""
+        del_guion = {parte for frase in literales or () for parte in partir_respuesta_f7(frase)}
+        salida: list[str] = []
+        for parte in partes:
+            llano = _plano(parte)
+            igual = next((i for i, otra in enumerate(salida) if llano and _plano(otra) == llano), None)
+            if igual is None:
+                salida.append(parte)
+            elif parte in del_guion and salida[igual] not in del_guion:
+                salida[igual] = parte
+        return salida
+
+    def _responder_antes_del_pase(self, raw: str, texto: str, bloques: dict, sesion, corregir) -> list[str]:
+        """Manda, antes del aviso del pase a Candela, lo que el cliente preguntó y el guion contesta.
+
+        Son los párrafos del modelo que contestan algo (sin preguntas, importes ni promesas de
+        contacto) y las frases fijas de dirección y horario si las preguntó. Devuelve lo que mandó.
+        """
+        if not ("?" in texto or _RX_PREGUNTA_DEL_CLIENTE.search(_plano(texto))):
+            return []
+        escritos = [corregir(p) for p in respuestas_antes_del_pase(raw)]
+        escritos = [p for p in escritos if isinstance(p, str) and p.strip()]
+        escritos += [f for f in self._frases_fijas_que_faltan(texto, bloques, sesion)
+                     if not any(_plano(f) in _plano(p) for p in escritos)]
+        fijas = [frase for _, frase in frases_de_ubicacion_y_horario(bloques)]
+        del_pase = [g for g in sesion.salientes if g.tipo == "derivacion"]
+        resto = [g for g in sesion.salientes if g.tipo != "derivacion"]
+        sesion.salientes[:] = resto
+        mandados = []
+        for escrito in escritos:
+            for parte in partir_respuesta_f7(separar_frases(escrito, fijas)):
+                if self._mandar_texto(sesion, parte):
+                    mandados.append(parte)
+        sesion.salientes.extend(del_pase)
+        return mandados
+
+    def _comparar_las_fundas(self, texto, contexto, bloques, detalle, resultado) -> ResultadoTurno | None:
+        """Manda el video comparativo y la pregunta de cuál de las dos fundas, sin el modelo.
+
+        Devuelve None si el video no salió: ahí el turno sigue por el camino de siempre.
+        """
+        sesion = self.sesion
+        contexto.comparacion_permitida = True
+        contexto.pidio_multimedia = True
+        dato = multimedia.ejecutar(
+            [{"producto": "fundas", "contenido": "comparacion", "formato": "video"},
+             {"producto": "tipo tapizado", "contenido": "comparacion", "formato": "video"}], contexto)
+        if not any(g.tipo == "multimedia" and g.datos.get("asset_id") == VIDEO_COMPARATIVO for g in sesion.salientes):
+            return None
+        pregunta = next((f for f in frases_del_guion(bloques) if _plano(f).startswith("cual de las dos opciones")),
+                        PREGUNTA_DE_COMPARACION)
+        detalle["comparativo_automatico"] = {"estado": dato.get("estado") if isinstance(dato, dict) else None}
+        sesion.mandar("texto", pregunta)
+        self.memoria.append(("human", texto))
+        self.memoria.append(("ai", pregunta))
+        return resultado()
+
     def _frases_fijas_que_faltan(self, texto: str, bloques: dict, sesion) -> list[str]:
         """Las frases del guion de dirección y horario que el cliente preguntó y este turno no dijo."""
         plano = _plano(texto)
@@ -698,6 +886,26 @@ class AgenteF7:
         dicho = " ".join(_plano(g.texto) for g in sesion.salientes)
         ya = {"ubicacion": "olivera" in dicho, "horario": "9 a 18" in dicho}
         return [frase for tipo, frase in frases_de_ubicacion_y_horario(bloques) if pide[tipo] and not ya[tipo]]
+
+    def _fundas_tipo_tapizado(self, texto: str, bloques: dict) -> bool:
+        """¿Pidió fundas tipo tapizado y a la pregunta del paso 1 bis contestó que quiere fundas?
+
+        Campaña del 6/12 (C02), decisión de Mateo del 8/12: esas fundas son las tipo tapizado que
+        pidió. Deja de valer si después nombra las fundas a medida o pide comparar las dos.
+        """
+        frases = frases_paso_1bis(bloques)
+        marca = _plano(frases[0])[:40] if frases else ""
+        if not marca:
+            return False
+        charla = [*self.memoria, ("human", texto)]
+        donde = next((i for i, (rol, t) in enumerate(charla) if rol == "ai" and marca in _plano(t)), None)
+        if donde is None:
+            return False
+        antes = [t for rol, t in charla[:donde] if rol == "human"]
+        despues = [t for rol, t in charla[donde + 1:] if rol == "human"]
+        return (bool(despues) and any(nombra_tipo_tapizado(t) for t in antes)
+                and contesta_que_son_fundas(despues[0])
+                and not any(vuelve_a_las_fundas_a_medida(t) for t in despues))
 
     def _material_pendiente(self, bloques: dict) -> str | None:
         """El pedido de fotos o video que quedó sin atender porque se hizo la pregunta del paso 1 bis.

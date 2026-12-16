@@ -1215,7 +1215,8 @@ FUNDAS_208 = {"consultas": [{"producto": "fundas", "modelo": "208"}], "tipo_soli
 # Pedido de Mateo del 1/12 (otra prueba en la conversación 14): entre «208» y «208 GT» ya no se
 # ofrece la lista («…cuál de estas opciones corresponde a tu vehículo: 208 o 208 GT?»). Lo único
 # que se pregunta es el año.
-ANIO_DE_TU_VEHICULO = "De qué año es tu vehículo?"
+# Ronda del 14/12 (D6), decisión de Mateo: la pregunta dice por qué se pregunta.
+ANIO_DE_TU_VEHICULO = "De qué año es tu vehículo? Pregunto para confirmar que contemos con las medidas para las fundas"
 # La lista queda para cuando son dos vehículos distintos, y el filtro tampoco la puede borrar.
 PLANILLA_CROSS = [{"title": "Fundas a medida", "sheetId": 877828453, "values": [
     ["TOYOTA"],
@@ -1224,7 +1225,8 @@ PLANILLA_CROSS = [{"title": "Fundas a medida", "sheetId": 877828453, "values": [
     ["COROLLA", 140000, 150000, 80000, 90000],
     ["T-CROSS", 160000, 170000, 90000, 95000]]}]
 FUNDAS_CROSS = {"consultas": [{"producto": "fundas", "modelo": "Corolla Cross"}], "tipo_solicitud": "consulta"}
-ACLARACION_CROSS = "Para fundas, cuál de estas opciones corresponde a tu vehículo: COROLLA o T-CROSS?"
+# Ronda del 14/12: los vehículos de la lista van escritos como un nombre, no en mayúsculas.
+ACLARACION_CROSS = "Para fundas, cuál de estas opciones corresponde a tu vehículo: Corolla o T-Cross?"
 
 
 def agente_con(planilla, respuestas):
@@ -1326,7 +1328,7 @@ PREGUNTA_REFORMULADA_2 = ("Me contás qué artículo te interesa? Podés elegir 
 PREGUNTA_DE_CIERRE = "Alguno de estos te interesó en particular para avanzar con la cotización para tu Hilux?"
 LOS_CUATRO = [{"producto": p, "contenido": "presentacion"}
               for p in ("fundas", "tipo tapizado", "alfombra", "cubrevolante")]
-PASE_A_CANDELA = "La conversación quedó asignada a Candela para continuar con tu consulta."
+PASE_A_CANDELA = "Aguardame un momento y ya te respondo"
 
 
 def test_el_guion_tiene_la_lista_de_productos_que_dicto_mateo():

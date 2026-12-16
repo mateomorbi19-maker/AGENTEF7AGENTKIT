@@ -310,7 +310,83 @@ def _afirmacion(m: re.Match) -> str:
     return completo if _VERBO_EN_ELECCION.search(eleccion) else eleccion
 
 
-def resolver_modalidad(historial_humano: object, texto_actual: object) -> str | None:
+# Ronda del 14/12 (A3), decisión de Mateo: «lo coloco ahí, por dónde están?» y «en el taller de
+# ustedes» no se tomaban como taller y el agente repetía la pregunta. Cuando el cliente está
+# contestando «Quisieras la opción de envio o colocarlo en nuestro taller?», su respuesta se lee con
+# más libertad: alcanza con que nombre una sola de las dos opciones, a su manera. Sigue sin elegir
+# quien pregunta («cuánto sale el envío?»), duda, niega, nombra las dos o solo dice dónde vive.
+_R_TROZO = re.compile(r"([^,;.!?\n]+)([,;.!?\n]*)")
+_R_TALLER = _c(
+    r"\b(?:taller|caba|coloc\w*|coloqu\w*|instal\w*|ahi|alla|presencial\w*|personalmente|en persona|con ustedes"
+    r"|voy yo|vamos nosotros|me acerco|nos acercamos|acercarme|acercarnos|(?:prefiero|quiero|quisiera|puedo) ir"
+    r"|(?:lo|la|los|las) llevo|llevo (?:el|la|mi) (?:auto|camioneta|vehiculo|coche)"
+    r"|puest[oa]s?|(?:pongan|ponen) ustedes|la segunda|la ultima|segunda opcion)\b"
+)
+_R_ENVIO = _c(
+    r"\b(?:envio|envios|envi\w+|mand\w+|correo|encomienda|andreani|domicilio|despach\w*|la primera|primera opcion)\b"
+    r"|\ba mi casa\b"
+)
+# «mandame fotos», «enviame el precio»: ese «mandar» no es el envío del producto.
+_R_OTRA_COSA = _c(
+    r"\b(?:fotos?|videos?|info\w*|catalogos?|precios?|presupuesto|imagen\w*|modelos?|disenos?|colores|ubicacion"
+    r"|direccion|link)\b"
+)
+_R_VIVE = _c(r"\b(?:soy|somos|vivo|vivimos|estoy|estamos)\s+(?:de|en|por)\b")
+_R_SI_INICIAL = _c(r"^si\s+")
+_R_SOLO_ACEPTA = _c(r"^(?:(?:si+|dale|ok|okey|bueno|listo|perfecto|genial|gracias|claro|buenisimo|joya)\s*)+\Z")
+
+
+def _llano(texto: str) -> str:
+    normalizado = _js_trim(_DIACRITICOS.sub("", unicodedata.normalize("NFD", texto)).lower())
+    for patron, reemplazo in _TIPEOS:
+        normalizado = patron.sub(reemplazo, normalizado)
+    return normalizado
+
+
+def _trozos(texto: str):
+    """Los trozos del mensaje (sin tildes), con el dato de si cada uno cerró con «?»."""
+    for parte in _PERO.split(_llano(texto)):
+        for m in _R_TROZO.finditer(parte):
+            f = _ESPACIOS.sub(" ", _js_trim(m.group(1)))
+            if f:
+                yield f, "?" in m.group(2) or "¿" in f
+
+
+def respuesta_a_la_pregunta(texto: object) -> str | None:
+    """Lo que eligió quien contesta la pregunta de envío o taller: "caba", "envio" o None."""
+    if not isinstance(texto, str):
+        return None
+    elegidas: set[str] = set()
+    for f, es_pregunta in _trozos(texto):
+        if es_pregunta or _NEGACION.search(f) or _DUDA_DIRECTA.search(f) or _CITA.search(f) or _R_VIVE.search(f):
+            continue
+        f = _R_SI_INICIAL.sub("", f)  # «sí lo coloco ahí» afirma; un «si» más adelante es una condición
+        if _SI.search(f) or _AMBAS.search(f):
+            continue
+        envio = bool(_R_ENVIO.search(f)) and not _R_OTRA_COSA.search(f)
+        taller = bool(_R_TALLER.search(_DESTINO_CABA.sub(" ", f) if envio else f))
+        if envio and taller:
+            return None
+        if envio or taller:
+            elegidas.add("envio" if envio else "caba")
+    return elegidas.pop() if len(elegidas) == 1 else None
+
+
+def puede_ser_eleccion(texto: object) -> bool:
+    """¿El mensaje puede estar eligiendo envío o taller? No, si solo pregunta, duda, acepta sin
+    decir cuál («dale») o dice dónde vive. Con esto el turno acepta la modalidad que leyó el modelo."""
+    if not isinstance(texto, str):
+        return False
+    return any(not (es_pregunta or _DUDA_DIRECTA.search(f) or _R_VIVE.search(f) or _R_SOLO_ACEPTA.search(f))
+               for f, es_pregunta in _trozos(texto))
+
+
+def nombra_la_modalidad(texto: object) -> bool:
+    """¿El mensaje nombra el envío o el taller?"""
+    return isinstance(texto, str) and bool(_MENCIONA.search(_llano(texto)) or _ENVIO.search(_llano(texto)))
+
+
+def resolver_modalidad(historial_humano: object, texto_actual: object, tras_pregunta: object = None) -> str | None:
     """resolverModalidad de n8n, con los agregados del 17/11 y las correcciones del 20/11.
 
     Recibe:
@@ -319,6 +395,10 @@ def resolver_modalidad(historial_humano: object, texto_actual: object) -> str | 
         de este turno; se usan los últimos 30).
       texto_actual: el texto del lote de este turno (se evalúa otra vez al final).
     Devuelve "caba", "envio" o None (sin confirmar, ambiguo o datos inválidos).
+
+    `tras_pregunta` (14/12): una lista paralela a `historial_humano` que dice, de cada mensaje, si
+    contesta la pregunta de envío o taller (lo anterior que dijo el agente fue esa pregunta). Esos
+    mensajes, si no eligen por las reglas de siempre, se leen con `respuesta_a_la_pregunta`.
     """
     if (
         not isinstance(historial_humano, list)
@@ -327,7 +407,10 @@ def resolver_modalidad(historial_humano: object, texto_actual: object) -> str | 
     ):
         return None
     elegida: str | None = None
-    for original in [*historial_humano[-30:], texto_actual]:
+    responde = [bool(x) for x in tras_pregunta] if isinstance(tras_pregunta, list) else []
+    responde = ([False] * len(historial_humano) + responde)[-len(historial_humano):] if historial_humano else []
+    responde = [*responde[-30:], responde[-1] if responde else False]
+    for original, contesta in zip([*historial_humano[-30:], texto_actual], responde):
         if _largo_js(original) > 20000:
             return None
         normalizado = _js_trim(
@@ -429,6 +512,12 @@ def resolver_modalidad(historial_humano: object, texto_actual: object) -> str | 
                 opciones.append("envio")
             if eleccion_caba and not niega_caba:
                 opciones.append("caba")
+        # Ronda del 14/12 (A3): contesta la pregunta de envío o taller y las reglas de arriba no
+        # reconocieron la elección. Se lee como respuesta a esa pregunta.
+        if contesta and not opciones and not ambigua:
+            leida = respuesta_a_la_pregunta(original)
+            if leida:
+                opciones.append(leida)
         # Corrección del 20/11: reafirmar sin una elección reconocible sigue siendo ambiguo, como antes.
         if reafirma and not opciones:
             ambigua = True
@@ -471,6 +560,7 @@ def preparar_estado(
     cantidad_previa: object,
     multimedia_registrada: object,
     historial_humano: object,
+    tras_pregunta: object = None,
 ) -> dict:
     """El item que «Preparar Estado» le pasa a «Clasificar y Ensamblar».
 
@@ -499,7 +589,7 @@ def preparar_estado(
             humanos = json.loads(humanos)
         except ValueError:
             humanos = None
-    modalidad = resolver_modalidad(humanos, datos.get("texto"))
+    modalidad = resolver_modalidad(humanos, datos.get("texto"), tras_pregunta)
     return {
         **datos,
         "estado_texto": "",

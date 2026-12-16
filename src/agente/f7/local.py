@@ -127,6 +127,21 @@ class ContextoTurno:
     # Cambio de guion del 21/11: «fundas» sin más son fundas a medida. Solo si el cliente nombró
     # tapizado o preguntó por otras opciones se pueden mostrar o cotizar las dos fundas.
     comparacion_permitida: bool = True
+    # Pedido de Mateo del 8/12 (campaña del 6/12, C05): los mensajes del cliente en esta charla, para
+    # que la cotización nombre el vehículo como lo nombró él y no con el nombre de la fila.
+    textos_cliente: tuple = ()
+    # C02 (8/12): pidió fundas tipo tapizado y a la pregunta de retapizar contestó que quiere fundas.
+    # Las fundas son las tipo tapizado: si el modelo pide fundas a medida, salen las tipo tapizado.
+    fundas_tipo_tapizado: bool = False
+    # Ronda del 14/12 (A3): el cliente está contestando la pregunta de envío o taller y el código no
+    # reconoció la elección. Ahí buscar_precio acepta la modalidad que leyó el modelo.
+    acepta_modalidad_del_modelo: bool = False
+    # Re-prueba del 15/12 (VE2): la modalidad que el código leyó con libertad en un mensaje que no
+    # contesta esa pregunta («fundas para clio mio, las coloco ahi»). Vale si el modelo leyó la misma.
+    modalidad_que_debe_coincidir: str | None = None
+    # Re-prueba del 15/12 (B2): las consultas de precio que ya hizo este turno (ver precios/herramienta.py).
+    precios_del_turno: set = field(default_factory=set)
+    precios_anteriores: list = field(default_factory=list)
 
     @property
     def account_id(self) -> int:

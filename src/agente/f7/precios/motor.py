@@ -708,6 +708,8 @@ _ALFOMBRA_ENTERA = {"habitaculo", "completa", "completo", "juego", "todas", "de"
 
 
 NO_ESTA_EN_LA_LISTA = "No encontré ese modelo o producto en la lista consultada."
+# Los motivos que solo sirven con una lista de opciones al lado (ver `aclarar` en resolver).
+_MOTIVOS_DE_LISTA = ("No encontré una coincidencia exacta.", "Encontré más de una variante.")
 # Prueba del 21/11 (R26): antes era «Confirmá el año del vehículo para esta variante publicada.
 # Opción publicada: …».
 PREGUNTA_ANIO = "De qué año es tu vehículo?"
@@ -754,6 +756,11 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         r = {**item, "motivo": motivo}
         if posibles:
             r["opciones"] = list(posibles)
+        if len(posibles) < 2 and motivo.startswith(_MOTIVOS_DE_LISTA):
+            # Ronda del 14/12 (D2), decisión de Mateo: al cliente no le llegan textos internos. «Confirmá
+            # cuál de estas opciones corresponde» sin una lista para elegir (alfombra de Saveiro, que
+            # solo tiene cabina simple) no es una pregunta: pasa a una persona.
+            derivar = True
         if derivar:
             # Corrección del 20/11 (campaña de pruebas): esto no lo puede resolver el cliente.
             # El motivo no se le manda: el resumen para el modelo pide pasarlo a una persona.
@@ -820,7 +827,9 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         con_doble = f"{consulta.get('configuracion') or ''} cabina doble".strip()
         doble = buscar_vehiculo(modelo_buscado, filas, con_doble)
         if doble["estado"] == "candidatas" and doble["indices"] and (
-                set(doble["indices"]) != set(hallado["indices"]) or hallado["estado"] != "candidatas"):
+                set(doble["indices"]) != set(hallado["indices"]) or hallado["estado"] != "candidatas"
+                # 14/12: las mismas filas, todas de doble cabina («Gol Saveiro» → Saveiro DOBLE CABINA).
+                or all(cabina_dicha(filas[i]["modelo"]) == "doble" for i in doble["indices"])):
             familias = {_sin_cabina(filas[i]["modelo"]) for i in doble["indices"]}
             sin_cabina = [i for i in hallado["indices"] if i not in doble["indices"]
                           and not cabina_dicha(filas[i]["modelo"]) and _sin_cabina(filas[i]["modelo"]) in familias]
@@ -1000,8 +1009,9 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     if not any(grupo in row["grupos"] for row in candidatas):
         disponibles = list(dict.fromkeys(
             g for row in candidatas for g in js_claves(row["grupos"]) if row["grupos"][g]["precios"]))
+        # Ronda del 14/12 (D2): con una sola opción no hay nada para elegir; pasa a una persona.
         return aclarar("Confirmá la configuración entre las opciones disponibles para este modelo.",
-                       [{"configuracion": c} for c in disponibles])
+                       [{"configuracion": c} for c in disponibles], derivar=len(disponibles) < 2)
     grupos: dict[str, dict] = {}
     for row in candidatas:
         g = row["grupos"].get(grupo)
@@ -1017,20 +1027,20 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     if len(grupos) != 1:
         conflicto = len({normal(row["modelo"]) for row in candidatas}) == 1
         return aclarar("Hay importes distintos publicados para el mismo producto. Hay que confirmar el precio." if conflicto
-                       else "Encontré más de una variante. Confirmá cuál corresponde a tu vehículo.", opciones(candidatas))
+                       else "Encontré más de una variante. Confirmá cuál corresponde a tu vehículo.", opciones(candidatas),
+                       derivar=conflicto)  # D2 (14/12): eso no lo resuelve el cliente
     elegido = next(iter(grupos.values()))
     if otra_cabina(elegido["row"]):
         # Corrección del 20/11 (campaña de pruebas): quedó una sola fila, pero es de una cabina
         # que el cliente no nombró. No se cotiza por descarte: se le confirma.
         return aclarar("No encontré una coincidencia exacta. Confirmá cuál de estas opciones corresponde.",
-                       opciones(candidatas))
+                       opciones(candidatas), derivar=True)  # D2 (14/12): sin texto de sistema
     descripcion = describir_modelo(elegido["row"]["modelo"])
-    if descripcion["ambiguo"] and not descripcion["alternativas"] and not colapsado:
-        return aclarar("La descripción de años está incompleta o es ambigua. Hay que confirmar la variante.",
-                       opciones(candidatas))
-    if anio is not None and anio in descripcion["fronterasMensuales"] and not elegida and not colapsado:
-        return aclarar("Hay más de una variante para ese año. Confirmá el mes o la versión del vehículo.",
-                       opciones(candidatas))
+    # Ronda del 14/12 (D2), decisión de Mateo: «nada de ambigüedades, tiene que definir un modelo
+    # siempre; si el año varía, Candela se encarga más adelante». Quedó una sola fila: se cotiza esa,
+    # aunque su rótulo sea difícil de leer («Polo / Polo track +2018 (Hachback 5 puertas)») o el año
+    # caiga en el cambio de modelo. Antes salía «La descripción de años está incompleta o es
+    # ambigua. Hay que confirmar la variante. Opción publicada: …» y después pasaba a Candela.
     # Conversación 14 (24/11): una fila sin ningún importe (tipo tapizado «PARTNER 2018») no tiene
     # nada para cotizar con ningún año. No se pregunta el año: sigue hasta «sin precio», que pasa
     # a una persona. Antes se preguntaba y, con la respuesta, la conversación pasaba igual.
@@ -1039,11 +1049,14 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     plazas_fila = _RX_PLAZAS.search(palabras(elegido["row"]["modelo"]))
     if es_asiento and grupo == "5 plazas" and plazas_fila and int(plazas_fila.group(1)) != 5:
         return aclarar("La cantidad de plazas del modelo no coincide con la configuración de la tarifa. "
-                       "Hay que confirmarla antes de cotizar.", opciones(candidatas))
+                       "Hay que confirmarla antes de cotizar.", opciones(candidatas), derivar=True)  # D2 (14/12)
     g = elegido["row"]["grupos"].get(grupo)
     rotulo = (g["rotulo"] if g else None) or grupo
     result = {**item, "modelo": elegido["row"]["modelo"], "configuracion": rotulo, "precios": elegido["precios"],
               "fuentes": elegido["fuentes"], "estado": "cotizado" if elegido["precios"] else "sin_precio"}
+    if elegido["row"].get("marca"):
+        # 8/12: la marca del bloque de la planilla, para nombrar «Peugeot 208» y no «208 2019».
+        result["marca_fila"] = elegido["row"]["marca"]
     sueltos = [r["min"] for r in descripcion["rangos"] if r["min"] == r["max"]]
     rotulo_fila = js_str(elegido["row"]["modelo"])
     if colapsado and supone_doble:
@@ -1108,6 +1121,14 @@ OTRO_VEHICULO_CON_ENVIO = "Para tu {vehiculo} tiene un valor de {importe}"
 OTRO_VEHICULO = "Para tu {vehiculo} sale {importe}."
 # - Con más de un vehículo en el pedido, la pregunta por el año dice de cuál.
 PREGUNTA_ANIO_DE = "De qué año es tu {vehiculo}?"
+# Ronda del 14/12 (D6), decisión de Mateo: la pregunta por el año dice por qué se pregunta («De que
+# año es tu vehiculo, pregunta para confirmar que contemos con las medidad para la alfombra»).
+RAZON_DEL_ANIO = " Pregunto para confirmar que contemos con las medidas para {producto}"
+RAZON_DEL_ANIO_SIN_PRODUCTO = " Pregunto para confirmar que contemos con las medidas"
+_PRODUCTO_DE_LA_RAZON = {
+    "fundas": "las fundas", "tipo tapizado": "las fundas tipo tapizado", "alfombra": "la alfombra",
+    "funda de baul": "la funda de baúl", "tapiceria": "el tapizado",
+}
 # Lo que no lleva vehículo: en «otros» el modelo es el nombre del artículo.
 _SIN_VEHICULO = ("otros", "cubrevolante")
 
@@ -1175,6 +1196,8 @@ def vehiculos_del_pedido(consultas) -> list[str]:
 def es_pregunta_de_anio(texto) -> bool:
     """¿El texto es la pregunta por el año, con el vehículo nombrado o sin nombrar?"""
     antes, despues = PREGUNTA_ANIO_DE.split("{vehiculo}")
+    if isinstance(texto, str) and RAZON_DEL_ANIO_SIN_PRODUCTO in texto:
+        texto = texto[:texto.index(RAZON_DEL_ANIO_SIN_PRODUCTO)]
     return isinstance(texto, str) and (texto == PREGUNTA_ANIO or (
         texto.startswith(antes) and texto.endswith(despues) and len(texto) > len(antes) + len(despues)))
 
@@ -1241,9 +1264,11 @@ def modelo_legible(valor) -> str:
 _RX_N_PLAZAS = _rx(r"^\d+ plazas$")
 
 
-def descripcion_natural(item: dict) -> str:
+def descripcion_natural(item: dict, para: str | None = None) -> str:
+    """El producto en palabras. `para` nombra el vehículo («para Etios»); sin pasar, el nombre de la fila."""
     modelo = modelo_legible(item.get("modelo_visible") or item.get("modelo"))
-    para = " para " + modelo if modelo else ""
+    if para is None:
+        para = " para " + modelo if modelo else ""
     cantidad = item["cantidad"]
     cant = js_str(cantidad)
     if item["producto"] in ("fundas", "tipo tapizado"):
@@ -1275,7 +1300,20 @@ def descripcion_natural(item: dict) -> str:
 _RX_ARTICULO = _rx(r"^(El|La|Los|Las) ")
 
 
-def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False) -> list[str]:
+def _por_su_fila(item: dict) -> str:
+    """Un vehículo que el cliente nombra igual que otro del pedido, sin año que los distinga: con su fila."""
+    return modelo_legible(item.get("modelo_visible") or item.get("modelo"))
+
+_RX_CABINA_NOMBRADA = _rx(r"\bcabina (?:simple|doble)\b|\b(?:simple|doble) cabina\b")
+
+# Pedido de Mateo del 8/12 (campaña del 6/12, C05): «todo junto» dice que es el total de la compra.
+TOTAL_DE_LA_COMPRA = "Por {productos}, el total de la compra es de {importe}{medio}."
+_MEDIO_DEL_TOTAL = {"transferencia": " por transferencia", "efectivo": " en efectivo",
+                    "cuotas": " en 3 cuotas sin interés"}
+
+
+def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
+             dichas: frozenset = frozenset(), solo_cuotas: bool = False) -> list[str]:
     """Los mensajes de la cotización: uno por globo de WhatsApp, en el orden en que salen.
 
     Pedido de Mateo del 24/11 (conversación 14): traen solo lo que se pudo cotizar. Lo que falta no
@@ -1284,7 +1322,12 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False) -> l
 
     1/12: con `promo`, el juego completo de fundas a medida y de tipo tapizado sale con el texto
     de diciembre, en un mensaje propio, y la cotización termina con la pregunta de su modalidad.
+
+    8/12 (campaña del 6/12): el vehículo se nombra como lo nombró el cliente (`dichas` son las
+    palabras de sus mensajes), en todos los mensajes, y «todo junto» dice el total de la compra.
     """
+    from .vehiculos import nombre_natural
+
     metodo = pedido["metodo_pago"]
     rotulo = (" en efectivo" if metodo == "efectivo" else " en total, en 3 cuotas sin interés" if metodo == "cuotas"
               else " por transferencia")
@@ -1292,8 +1335,40 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False) -> l
                  if item["estado"] == "cotizado" and centavos(item["precios"].get(metodo)) is not None]
     if not cotizados:
         return []
+    consultas = pedido.get("consultas") or []
 
-    def oracion(item: dict) -> str:
+    def pedido_para(n: int):
+        """El vehículo de un ítem como llegó en el pedido (el ítem cotizado trae el nombre de la fila)."""
+        consulta = consultas[n] if n < len(consultas) and objeto(consultas[n]) else {}
+        return consulta.get("modelo") or items[n].get("modelo")
+
+    def vehiculo(n: int) -> str:
+        """El vehículo del ítem como lo nombró el cliente y, si dio el año, con su año (regla del 25/11:
+        no con el de la fila). Vacío si el producto no lleva vehículo."""
+        if items[n]["producto"] in _SIN_VEHICULO:
+            return ""
+        consulta = consultas[n] if n < len(consultas) and objeto(consultas[n]) else {}
+        modelo = js_str(pedido_para(n) or "")
+        # La cabina que llegó como configuración también se nombra («Ranger cabina simple»).
+        cabina = _RX_CABINA_NOMBRADA.search(normal(consulta.get("configuracion")))
+        if cabina and not _RX_CABINA_NOMBRADA.search(normal(modelo)):
+            modelo = f"{modelo} {cabina.group(0)}"
+        nombre = nombre_natural(modelo, dichas,
+                                items[n].get("marca_fila") or separar_marca(items[n].get("modelo"))["marca"])
+        anio = consulta.get("anio")
+        if not (isinstance(anio, int) and not isinstance(anio, bool)):
+            # El año que llegó pegado al modelo («Duster 2019»). Un rango («Duster 2017+») es de la fila.
+            rangos = describir_modelo(modelo)["rangos"]
+            anio = rangos[0]["min"] if len(rangos) == 1 and rangos[0]["min"] == rangos[0]["max"] > 1900 else None
+        if nombre and isinstance(anio, int) and not isinstance(anio, bool):
+            # Re-prueba del 15/12 (B2): el modelo copió el rótulo de la fila («AMAROK 2026») y la
+            # cotización salió «para tu Amarok 2026». El año se nombra si lo dijo el cliente.
+            if not dichas or str(anio) in dichas or str(anio)[2:] in dichas:
+                nombre = f"{nombre} {anio}"
+        return nombre
+
+    def oracion(n: int, nombre: str | None = None) -> str:
+        item = items[n]
         unitario = item["precios"].get(metodo)
         subtotal = (item.get("subtotales") or {}).get(metodo)
         importe = subtotal if subtotal is not None else unitario
@@ -1301,29 +1376,27 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False) -> l
                   else "trabajo" if item["producto"] == "tapiceria" else "unidad")
         detalle = ((" (" if metodo == "cuotas" else " en total (") + dinero(unitario) + " por " + unidad + ")"
                    if item["cantidad"] > 1 else "")
-        return (descripcion_natural(item) + (" salen " if item["cantidad"] > 1 else " sale ")
-                + dinero(importe) + rotulo + detalle + ".")
+        nombre = vehiculo(n) if nombre is None else nombre
+        return (descripcion_natural(item, " para " + nombre if nombre else "")
+                + (" salen " if item["cantidad"] > 1 else " sale ") + dinero(importe) + rotulo + detalle + ".")
 
-    # «Todo junto»: un total en una sola oración. Solo si se cotizó todo.
+    # «Todo junto»: el total de la compra en una sola oración. Solo si se cotizó todo. Si todo es
+    # para el mismo vehículo, se lo nombra una vez, al final de los productos.
     if (pedido["tipo_solicitud"] == "combo" and len(cotizados) == len(items)
             and centavos((totales or {}).get(metodo)) is not None
             and not (len(items) == 1 and (lleva_texto_de_envio(items[0], pedido)
                                           or texto_de_diciembre(items[0], pedido, promo)))):
-        productos = []
-        for indice, item in enumerate(items):
-            descripcion = descripcion_natural(item)
-            productos.append(_RX_ARTICULO.sub(lambda m: m.group(0).lower(), descripcion, count=1)
-                             if indice else descripcion)
+        nombres = [vehiculo(n) for n in range(len(items))]
+        distintos = list(dict.fromkeys(nombre for nombre in nombres if nombre))
+        para = " para " if any(items[n]["cantidad"] > 1 for n, nombre in enumerate(nombres) if nombre) else " para tu "
+        productos = [_RX_ARTICULO.sub(lambda m: m.group(0).lower(), descripcion_natural(
+            item, para + nombres[n] if nombres[n] and len(distintos) > 1 else ""), count=1)
+            for n, item in enumerate(items)]
         juntos = ", ".join(productos[:-1]) + " y " + productos[-1] if len(productos) > 1 else productos[0]
-        plural = len(items) > 1 or items[0]["cantidad"] > 1
-        return [juntos + (" salen " if plural else " sale ") + dinero(totales[metodo]) + rotulo + "."]
-
-    consultas = pedido.get("consultas") or []
-
-    def pedido_para(n: int):
-        """El vehículo de un ítem como llegó en el pedido (el ítem cotizado trae el nombre de la fila)."""
-        consulta = consultas[n] if n < len(consultas) and objeto(consultas[n]) else {}
-        return consulta.get("modelo") or items[n].get("modelo")
+        if len(distintos) == 1:
+            juntos += para + distintos[0]
+        return [TOTAL_DE_LA_COMPRA.format(productos=juntos, importe=dinero(totales[metodo]),
+                                          medio=_MEDIO_DEL_TOTAL[metodo])]
 
     # El mismo producto, con la misma cobertura, para varios vehículos, va junto: el primero con
     # su texto y los demás cortos. Con más de un juego cada uno conserva su oración (lleva el total
@@ -1350,36 +1423,45 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False) -> l
         if clave is not None:
             por_clave[clave] = grupos[-1]
 
-    varios_vehiculos = len(vehiculos_del_pedido(consultas)) > 1
     piezas: list[tuple[str, str]] = []  # (clase, texto): fijo, aparte, oracion o corto
     for grupo in grupos:
-        # Cada vehículo se nombra como llegó en el pedido. Dos que el pedido nombra igual (Duster
-        # 2010 y Duster 2019) se distinguen por el nombre de su fila en la planilla.
-        claves = [clave_vehiculo(pedido_para(n)) for n in grupo]
-        nombres = [modelo_legible((items[n].get("modelo_visible") or items[n].get("modelo"))
-                                  if claves.count(clave) > 1 else pedido_para(n))
-                   for n, clave in zip(grupo, claves)]
+        # Cada vehículo se nombra como lo nombró el cliente, con su año si lo dio (Duster 2010 y
+        # Duster 2019). Dos que nombra igual y sin año se distinguen por el nombre de su fila.
+        nombres = [vehiculo(n) for n in grupo]
+        repetidos = [normal(nombre) for nombre in nombres]
+        nombres = [nombre if repetidos.count(normal(nombre)) < 2 else _por_su_fila(items[n])
+                   for n, nombre in zip(grupo, nombres)]
         primero, otros = items[grupo[0]], list(zip(grupo[1:], nombres[1:]))
+        # 8/12 (C07): el texto fijo y el de diciembre dicen de qué vehículo es el precio también con
+        # uno solo. A la Hilux le llegó el mismo mensaje que a la Ranger, sin nombrarla.
+        para_tu = PARA_TU_VEHICULO.format(vehiculo=nombres[0]) if nombres[0] else ""
         diciembre = texto_de_diciembre(primero, pedido, promo)
-        if diciembre:
+        if diciembre and metodo == "cuotas" and solo_cuotas:
+            # Ronda del 14/12 (E1, E5), decisión de Mateo: ya tiene la cotización y preguntó por las
+            # cuotas. Va la cotización en cuotas, sola: el texto entero ya lo recibió y no se le repite.
+            for n, nombre in zip(grupo, nombres):
+                if texto_de_diciembre(items[n], pedido, promo):
+                    cuota = dinero(cuota_de_diciembre(items[n]))
+                    piezas.append(("cuotas", promo_dic.CUOTAS_PARA.format(vehiculo=nombre, cuota=cuota) if nombre
+                                   else promo_dic.CUOTAS.format(cuota=cuota)))
+                else:
+                    piezas.append(("oracion", oracion(n, nombre)))
+        elif diciembre:
             # 1/12: como el texto fijo de envío, cada vehículo siguiente va en un mensaje aparte.
-            nombrar = (len(grupo) > 1 or varios_vehiculos) and nombres[0]
             piezas.append(("diciembre", diciembre.format(
                 importe=dinero(importe_de_diciembre(primero, pedido)), cuota=dinero(cuota_de_diciembre(primero)),
-                vehiculo=PARA_TU_VEHICULO.format(vehiculo=nombres[0]) if nombrar else "")))
+                vehiculo=para_tu)))
             piezas.extend(("aparte", OTRO_VEHICULO_CON_ENVIO.format(
                 vehiculo=nombre, importe=dinero(importe_de_diciembre(items[n], pedido)
                                                 if texto_de_diciembre(items[n], pedido, promo)
                                                 else items[n]["precios"][metodo]))) for n, nombre in otros)
         elif lleva_texto_de_envio(primero, pedido):
-            nombrar = (len(grupo) > 1 or varios_vehiculos) and nombres[0]
             piezas.append(("fijo", COTIZACION_FUNDAS_ENVIO.format(
-                importe=dinero(primero["precios"]["transferencia"]),
-                vehiculo=PARA_TU_VEHICULO.format(vehiculo=nombres[0]) if nombrar else "")))
+                importe=dinero(primero["precios"]["transferencia"]), vehiculo=para_tu)))
             piezas.extend(("aparte", OTRO_VEHICULO_CON_ENVIO.format(
                 vehiculo=nombre, importe=dinero(items[n]["precios"]["transferencia"]))) for n, nombre in otros)
         else:
-            piezas.append(("oracion", oracion(primero)))
+            piezas.append(("oracion", oracion(grupo[0], nombres[0])))
             piezas.extend(("corto", OTRO_VEHICULO.format(
                 vehiculo=nombre, importe=dinero(items[n]["precios"][metodo]))) for n, nombre in otros)
 
@@ -1403,7 +1485,15 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False) -> l
     return ["\n\n".join(parrafos) for parrafos in globos]
 
 
-def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=None, promo=False) -> dict:
+def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=None, promo=False,
+            textos_cliente=(), solo_cuotas=False) -> dict:
+    """`textos_cliente` (8/12): los mensajes del cliente, para nombrar el vehículo como lo nombró él.
+
+    `solo_cuotas` (14/12): el cliente ya recibió el texto de diciembre; si ahora pide las cuotas, va
+    solo la cotización en cuotas.
+    """
+    from .vehiculos import nombre_natural, palabras_dichas
+
     # mensajes_cotizacion (24/11): los mensajes de la cotización, uno por globo. mensaje_cotizacion
     # sigue siendo el texto entero (su unión), que es el que se compara para no repetirla.
     salida = {"estado": "entrada_invalida", "items": [], "totales": None, "mensaje_cotizacion": None,
@@ -1457,17 +1547,26 @@ def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=No
             return {**salida, "estado": "error_consulta", "aclaraciones": ["El importe no se puede calcular de forma segura."]}
         if sumas:
             totales = {m: numero_json(total / 100) for m, total in sumas}
+    dichas = palabras_dichas(textos_cliente)
     if len(vehiculos_del_pedido(pedido["consultas"])) > 1:
         # Pedido de Mateo del 24/11: con más de un vehículo, la pregunta por el año dice de cuál,
-        # con el nombre que llegó en el pedido.
+        # con el nombre que le dio el cliente (8/12).
         for consulta, item in zip(pedido["consultas"], items):
-            if item.get("motivo") == PREGUNTA_ANIO and modelo_legible(consulta.get("modelo")):
-                item["motivo"] = PREGUNTA_ANIO_DE.format(vehiculo=modelo_legible(consulta.get("modelo")))
+            nombre = nombre_natural(consulta.get("modelo"), dichas)
+            if item.get("motivo") == PREGUNTA_ANIO and nombre:
+                item["motivo"] = PREGUNTA_ANIO_DE.format(vehiculo=nombre)
+    for item in items:
+        if es_pregunta_de_anio(item.get("motivo")) and RAZON_DEL_ANIO_SIN_PRODUCTO not in item["motivo"]:
+            producto = _PRODUCTO_DE_LA_RAZON.get(normal(item.get("producto")))
+            item["motivo"] += (RAZON_DEL_ANIO.format(producto=producto) if producto else RAZON_DEL_ANIO_SIN_PRODUCTO)
     aclaraciones = list(dict.fromkeys(i["motivo"] for i in items if i.get("motivo")))
-    globos = mensajes(items, totales, pedido, promo)
+    globos = mensajes(items, totales, pedido, promo, dichas, solo_cuotas)
     return {**salida, "estado": estado, "items": items, "totales": totales, "aclaraciones": aclaraciones,
             # Desde el 16/11 ninguna cotización lleva pregunta final (pedido de Mateo). 1/12: salvo
             # la de la promo de diciembre.
             "pregunta_comercial_incluida": bool(globos) and globos[-1].endswith(
                 (promo_dic.PREGUNTA_TALLER, promo_dic.PREGUNTA_ENVIO)),
+            # 14/12: la cotización en cuotas va sola; la pregunta de la promo ya salió y sigue pendiente.
+            "pregunta_de_la_promo_pendiente": bool(solo_cuotas and pedido["metodo_pago"] == "cuotas" and any(
+                texto_de_diciembre(item, pedido, promo) for item in items)),
             "mensaje_cotizacion": "\n\n".join(globos) or None, "mensajes_cotizacion": globos}
