@@ -1205,6 +1205,15 @@ def test_si_el_agente_ya_nombro_el_tipo_tapizado_no_se_le_saca_al_pedido():
 # buscar_precio pidió aclarar entre «208» y «208 GT», y el filtro que saca la pregunta de las
 # dos fundas borró esa aclaración.
 
+# 17/12: el 208 ya no pregunta el año (con cualquiera sale el mismo importe). La Duster de esta
+# planilla sí lo necesita: cambia de precio en 2017.
+PLANILLA_DUSTER = [{"title": "Fundas a medida", "sheetId": 877828453, "values": [
+    ["RENAULT"],
+    ["Marca y Modelo de vehículo", "Juego completo (5 plazas)", "", "2 ASIENTOS INDIVIDUALES", ""],
+    ["", "EFECTIVO", "TRANF", "EFECTIVO", "TRANF"],
+    ["DUSTER", 140000, 150000, 80000, 90000],
+    ["DUSTER 2017+", 160000, 170000, 90000, 95000]]}]
+FUNDAS_DUSTER = {"consultas": [{"producto": "fundas", "modelo": "Duster"}], "tipo_solicitud": "consulta"}
 PLANILLA_208 = [{"title": "Fundas a medida", "sheetId": 877828453, "values": [
     ["PEUGEOT"],
     ["Marca y Modelo de vehículo", "Juego completo (5 plazas)", "", "2 ASIENTOS INDIVIDUALES", ""],
@@ -1236,8 +1245,8 @@ def agente_con(planilla, respuestas):
 
 
 @pytest.mark.parametrize("planilla, cliente, pedido, del_modelo, esperado", [
-    (PLANILLA_208, "Funda para 208", FUNDAS_208, "", ANIO_DE_TU_VEHICULO),
-    (PLANILLA_208, "Funda para 208", FUNDAS_208, ANIO_DE_TU_VEHICULO, ANIO_DE_TU_VEHICULO),
+    (PLANILLA_DUSTER, "Funda para duster", FUNDAS_DUSTER, "", ANIO_DE_TU_VEHICULO),
+    (PLANILLA_DUSTER, "Funda para duster", FUNDAS_DUSTER, ANIO_DE_TU_VEHICULO, ANIO_DE_TU_VEHICULO),
     (PLANILLA_CROSS, "Funda para corolla cross", FUNDAS_CROSS, "", ACLARACION_CROSS),
     (PLANILLA_CROSS, "Funda para corolla cross", FUNDAS_CROSS,
      "Para fundas, ¿cuál de estas opciones corresponde a tu vehículo: COROLLA o T-CROSS?", ACLARACION_CROSS),
@@ -1258,24 +1267,31 @@ def test_la_aclaracion_de_precios_le_llega_al_cliente_que_solo_dijo_funda(planil
     assert "humano" not in a.sesion.etiquetas
 
 
-def test_con_el_208_pregunta_el_anio_y_con_el_anio_cotiza():
-    # Conversación 14 (1/12): «fundas para 208» → «Para fundas, cuál de estas opciones corresponde
-    # a tu vehículo: 208 GT o 208?». Ahora pregunta el año y, con la respuesta, cotiza el 208.
-    con_anio = {"consultas": [{"producto": "fundas", "modelo": "208", "anio": 2019}], "tipo_solicitud": "consulta"}
+def test_el_208_se_cotiza_al_elegir_envio_sin_preguntar_el_anio():
+    # Conversación 14 (1/12): «fundas para 208» → «…208 GT o 208?». Desde el 17/12 se cotiza directo.
     a, _ = agente_con(PLANILLA_208, [
         AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
         llamada("buscar_precio", "pedido", FUNDAS_208), AIMessage(""),
-        llamada("buscar_precio", "pedido", con_anio), AIMessage(""),
     ])
     a.responder("Funda para 208")
-    pregunta = a.responder("Envío")
-    assert _textos(pregunta) == [ANIO_DE_TU_VEHICULO]
-
-    r = a.responder("2019")
-
-    assert r.error is None, r.error
+    r = a.responder("Envío")
     cotizaciones = [g.texto for g in r.globos if g.tipo == "cotizacion"]
     assert len(cotizaciones) == 1 and "$150.000" in cotizaciones[0] and _textos(r) == []
+
+
+def test_con_el_anio_que_se_pregunto_cotiza():
+    con_anio = {"consultas": [{"producto": "fundas", "modelo": "Duster", "anio": 2019}], "tipo_solicitud": "consulta"}
+    a, _ = agente_con(PLANILLA_DUSTER, [
+        AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
+        llamada("buscar_precio", "pedido", FUNDAS_DUSTER), AIMessage(""),
+        llamada("buscar_precio", "pedido", con_anio), AIMessage(""),
+    ])
+    a.responder("Funda para duster")
+    assert _textos(a.responder("Envío")) == [ANIO_DE_TU_VEHICULO]
+    r = a.responder("2019")
+    assert r.error is None, r.error
+    cotizaciones = [g.texto for g in r.globos if g.tipo == "cotizacion"]
+    assert len(cotizaciones) == 1 and "$170.000" in cotizaciones[0] and _textos(r) == []
     assert "humano" not in a.sesion.etiquetas
 
 

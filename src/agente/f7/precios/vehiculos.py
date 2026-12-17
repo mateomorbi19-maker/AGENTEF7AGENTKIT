@@ -115,6 +115,12 @@ MARCAS_EXTRA = {
     "mahindra": "mahindra", "ssangyong": "ssangyong", "kia": "kia", "audi": "audi", "bmw": "bmw",
 }
 
+# Palabra que, junto a ese modelo, nombra otro vehículo (Corolla Cross, C3 Aircross).
+# «Toyota SW4-Innova 1ra y 2da fila (2016 en adelante)»: es la fila de la SW4. Estas palabras no son
+# algo que el cliente no haya dicho: el otro vehículo que comparte la fila y la nota de los años.
+_NO_AGREGA = {"innova", "adelante"}
+_OTRO_VEHICULO = {"cross": {"corolla"}, "aircross": {"c3", "c4"}}
+
 _PRIMER_ANO, _ULTIMO_ANO = 1950, 2035
 _MINIMO = 0.78  # parecido mínimo para considerar que dos palabras son la misma
 _RX_NUMERO = re.compile(r"\d")
@@ -400,6 +406,9 @@ def _fila(rotulo: str, marca_seccion: str | None, con_marcas: bool) -> dict:
     marca = None
     if con_marcas:
         marca, todas = _marca_al_principio(todas)
+        while marca and len(todas) > 1 and _marca_de(todas[0], todas[1]) == marca:
+            # 17/12: la marca escrita dos veces («Volkswagen Volkswagen Vento MK6 2011 -18»).
+            todas = todas[1:]
         marca = marca or separar_marca(rotulo)["marca"] or marca_seccion
     modelo, extras = [], []
     for t in todas:
@@ -522,6 +531,10 @@ def _limpiar_consulta(texto: str, con_marcas: bool) -> tuple[str | None, list[st
         return None, [t for t in tokens(texto) if t not in _ESTILO_PRODUCTO], []
     lista = [t for t in tokens(texto) if t not in RELLENO]
     marca, lista = separar_marca_consulta(lista)
+    if marca == "rover" and "range" in lista:
+        # 17/12: el Range Rover es un modelo de Land Rover; «rover» ahí no es la marca Rover.
+        marca = "land rover"
+        lista.insert(lista.index("range") + 1, "rover")
     # Palabras que nombran el modelo (no versiones ni notas): «2008 allure» sigue siendo el 2008.
     letras = [t for t in lista if not t.isdigit() and t not in VERSIONES and t not in NOTAS]
     modelo, extras = [], []
@@ -578,6 +591,13 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
     # Corrección del 20/11 (campaña de pruebas): la cabina que nombró el cliente, junto al
     # vehículo o en la configuración.
     cabinas = _cabinas_del_cliente(modelo, detalle)
+    # 17/12: RAM es marca y también modelo. En fundas hay una sola fila («RAM», en el bloque DODGE) que
+    # vale para la 1500 y la 2500; en alfombras la planilla la trae como marca («RAM 1.500 & 2500»).
+    if marca == "ram" or (marca in (None, "dodge") and "ram" in consulta):
+        if any(info["modelo"] == ["ram"] for info in infos):
+            marca, consulta = None, ["ram"]
+        else:
+            marca, consulta = "ram", [t for t in consulta if t != "ram"]
     if _cabinas(tokens(detalle)):
         extras = extras + [t for t in ("cabina", *sorted(cabinas)) if t not in extras]
     sin_esa_cabina = False
@@ -614,6 +634,10 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
                     break
         separadas.append(t)
     consulta = separadas
+    # 17/12: estos son otro vehículo, no una versión. Si la hoja no los trae (tipo tapizado no tiene
+    # Corolla Cross), no se cotiza el que comparte el nombre.
+    if any(otro in consulta and not conocida(otro) and set(consulta) & de for otro, de in _OTRO_VEHICULO.items()):
+        return {"estado": "no_encontrado", "indices": []}
 
     # Lo que no se parece a nada de la hoja (una versión que la planilla no trae, un
     # apodo) no cuenta. Si no queda nada conocido, no hay modelo: se pregunta.
@@ -659,7 +683,7 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
             sin_esa_cabina = True
             perdidas.update(consulta[i] for i in encontradas)
             continue
-        de_mas = sum(1 for s in sobran if _clase(s) == "palabra" and len(s) >= 3)
+        de_mas = sum(1 for s in sobran if _clase(s) == "palabra" and len(s) >= 3 and s not in _NO_AGREGA)
         puntaje = sum(peso(consulta[i]) * p for i, (p, _) in encontradas.items())
         # Las versiones y notas que el cliente sí dijo (XLI, doble cabina) suman un poco.
         if extras and info["extras"]:

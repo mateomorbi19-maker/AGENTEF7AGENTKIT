@@ -474,7 +474,9 @@ def leer_hoja(sheet):
                 tiene_encabezado = True
             continue
         # Una marca es separador; nunca se toma como un vehículo sin precio.
-        if (esquema["modelo"] if esquema else None) != 1 and primera in MARCAS:
+        # 17/12: «RAM» tiene importes en su renglón: es la tarifa del vehículo, no el título de la marca.
+        if (esquema["modelo"] if esquema else None) != 1 and primera in MARCAS and not (
+                esquema and any(centavos(v) is not None for v in row[1:])):
             marca = MARCAS[primera]
             continue
         if not esquema:
@@ -715,6 +717,9 @@ _MOTIVOS_DE_LISTA = ("No encontré una coincidencia exacta.", "Encontré más de
 PREGUNTA_ANIO = "De qué año es tu vehículo?"
 # Prueba del 21/11 (R06): «Unidad» es el nombre interno de la configuración de lo que no es un
 # asiento. Si el modelo la copia de una cotización anterior, no dice nada.
+# Lo que hace de una alfombra otra cosa que la de habitáculo común.
+_RX_ALFOMBRA_AMPLIADA = re.compile(r"\bcombo\b|\bbaul\b|\bover ?mat\b|\b3ra fila\b|\btercera fila\b")
+_RX_ASIENTOS = re.compile(r"\b(\d) (?:asientos|plazas|a)\b")
 _SIN_CONFIGURACION = {"unidad", "unidades", "un", "una", "1"}
 
 
@@ -876,6 +881,17 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
                    if nombra_la_cabeza(consulta.get("modelo"), row["modelo"], row.get("marca"))]
         if propias and len(propias) < len(candidatas):
             candidatas = propias
+    if consulta["producto"] == "alfombra" and not _RX_ALFOMBRA_AMPLIADA.search(
+            palabras(f"{consulta.get('modelo') or ''} {consulta.get('configuracion') or ''}")):
+        # 17/12: la alfombra sin más es la de habitáculo, como en los demás vehículos. Para la SW4 se
+        # cotizaba el combo con baúl («SW4 SC Combo 5 Asientos») sin que el cliente lo pidiera.
+        comunes = [row for row in candidatas if not _RX_ALFOMBRA_AMPLIADA.search(palabras(row["modelo"]))]
+        candidatas = comunes or candidatas
+    elif consulta["producto"] == "alfombra":
+        # «Combo 7 asientos» no es el combo de 5.
+        dichos = _RX_ASIENTOS.findall(palabras(f"{consulta.get('modelo') or ''} {consulta.get('configuracion') or ''}"))
+        de_esos = [row for row in candidatas if set(dichos) & set(_RX_ASIENTOS.findall(palabras(row["modelo"])))]
+        candidatas = de_esos or candidatas
     todas_por_modelo = candidatas
     def rangos_de(row) -> list:
         """Los años que cubre la fila.
@@ -921,12 +937,6 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     # vuelve a preguntar ni, más abajo, se le pide confirmar el año de la variante que eligió.
     pedida = clave_opcion(consulta.get("modelo"))
     elegida = [row for row in candidatas if clave_opcion(row["modelo"]) == pedida] if pedida in ofrecidas else []
-    if elegida:
-        candidatas = elegida
-    elif en_duda and not (len(candidatas) == 1 and len(todas_por_modelo) > 1):
-        # Ninguna era segura: se ofrecen las que el año no descartó. Si quedó una sola, es esa.
-        return aclarar("No encontré una coincidencia exacta. Confirmá cuál de estas opciones corresponde.",
-                       opciones(candidatas))
     es_asiento = consulta["producto"] in ASIENTOS
     if es_asiento:
         grupo = configuracion(consulta.get("configuracion") or "5 plazas")
@@ -934,6 +944,28 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         grupo = configuracion(consulta.get("configuracion"))
     else:
         grupo = "unidad"
+
+    def mismo_precio(varias_filas) -> bool:
+        return len({json.dumps(_precios_para(row, grupo, modalidad), sort_keys=True) for row in varias_filas}) == 1
+
+    def sobra(row) -> int:
+        neutras = frozenset(_ALFOMBRA_ENTERA | {"todos", "todas"}) if consulta["producto"] == "alfombra" else frozenset()
+        return sobrantes(consulta.get("modelo"), row["modelo"], row.get("marca"), detalle_cabina, neutras)
+
+    colapsado = False
+    if elegida:
+        candidatas = elegida
+    elif (en_duda and es_asiento and len(candidatas) > 1 and len({row.get("marca") for row in candidatas}) == 1
+          and all(nombra_la_cabeza(consulta.get("modelo"), row["modelo"], row.get("marca")) and not otra_cabina(row)
+                  for row in candidatas) and mismo_precio(candidatas)):
+        # 17/12: «Gol Power» ofrecía «Gol, Gol Trend o Gol Country?», que valen lo mismo. Son variantes
+        # del modelo que nombró el cliente: se define una sin preguntar (D2 del 14/12).
+        candidatas = [min(candidatas, key=sobra)]
+        colapsado = True
+    elif en_duda and not (len(candidatas) == 1 and len(todas_por_modelo) > 1):
+        # Ninguna era segura: se ofrecen las que el año no descartó. Si quedó una sola, es esa.
+        return aclarar("No encontré una coincidencia exacta. Confirmá cuál de estas opciones corresponde.",
+                       opciones(candidatas))
     if not es_asiento and consulta["producto"] != "espuma" and consulta.get("configuracion"):
         detalle = palabras(consulta["configuracion"])
         # Corrección del 20/11 (campaña de pruebas): la cabina coincide aunque la planilla la
@@ -966,9 +998,6 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     # una Tracker 2017 si la siguiente es «Tracker 2020»). Lo que el año no distingue, porque la
     # planilla no trae años («208» y «208 GT»), se resuelve por la fila que el cliente nombró tal
     # cual; si tampoco alcanza, pasa a una persona.
-    def mismo_precio(varias_filas) -> bool:
-        return len({json.dumps(_precios_para(row, grupo, modalidad), sort_keys=True) for row in varias_filas}) == 1
-
     def distintas(varias_filas) -> bool:
         return len({normal(row["modelo"]) for row in varias_filas}) > 1
 
@@ -977,11 +1006,23 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         desde = [r["min"] for r in rangos_de(row) if not anio or r["min"] <= anio <= r["max"]]
         return max(desde) if desde else None
 
-    def sobra(row) -> int:
-        neutras = frozenset(_ALFOMBRA_ENTERA | {"todos", "todas"}) if consulta["producto"] == "alfombra" else frozenset()
-        return sobrantes(consulta.get("modelo"), row["modelo"], row.get("marca"), detalle_cabina, neutras)
+    def igual_con_cualquier_anio() -> dict | None:
+        """17/12: la cotización, si con todos los años posibles sale el mismo importe.
 
-    colapsado = False
+        «208» tiene dos filas sin años (208 y 208 GT, más cara) y con cualquier año se cotiza la 208;
+        «Ranger» y «Nueva Ranger (2016+)» valen lo mismo. Preguntar el año no cambiaba nada: se
+        cotiza (D2 del 14/12: se define un modelo y, si el año varía, lo ve Candela). Si algún año
+        cambia el importe o no tiene precio, se sigue preguntando.
+        """
+        bordes = {r[k] + d for row in todas_por_modelo for r in describir_modelo(row["modelo"])["rangos"]
+                  for k in ("min", "max") for d in (-1, 0, 1)}
+        anios = sorted({a for a in bordes if 1980 <= a <= 2027} | {1995, 2026})
+        salen = [resolver({**consulta, "anio": a}, filas, modalidad, ofrecidas, cabina_cliente) for a in anios]
+        if any(r["estado"] != "cotizado" for r in salen) or len(
+                {json.dumps(r["precios"], sort_keys=True) for r in salen}) != 1:
+            return None
+        return min(salen, key=lambda r: sobrantes(consulta.get("modelo"), r["modelo"], r.get("marca_fila"), detalle_cabina))
+
     # Si el cliente nombró las dos cabinas (dos vehículos), no se sabe cuál es de cuál: sigue como antes.
     if distintas(candidatas) and not elegida and (mismo_modelo or supone_doble) and cabina_cliente != "ambas":
         if anio and not mismo_precio(candidatas):
@@ -993,7 +1034,7 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
                 candidatas = [row for row in fechadas if inicio(row) == tope]
         if distintas(candidatas) and not mismo_precio(candidatas):
             if not anio:
-                return aclarar(PREGUNTA_ANIO)
+                return igual_con_cualquier_anio() or aclarar(PREGUNTA_ANIO)
             menos = min(sobra(row) for row in candidatas)
             nombradas = [row for row in candidatas if sobra(row) == menos]
             if distintas(nombradas) and not mismo_precio(nombradas):

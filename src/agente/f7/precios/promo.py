@@ -147,8 +147,22 @@ def con_la_pregunta(cotizacion) -> bool:
     return resultado.get("pregunta_comercial_incluida") is True or resultado.get("pregunta_de_la_promo_pendiente") is True
 
 
+# Prueba del 17/12 (M3, pregunta de Alan): a «Cómo se abona en 2 veces» pasaba a Candela sin contestar. Es
+# lo que ya dicen los textos de Mateo («abonas en dos partes»), con sus mismas palabras.
+DOS_PARTES_TALLER = ("Abonas una seña en transferencia al encargar tu trabajo y el restante en su colocación "
+                     "EN EFECTIVO")
+DOS_PARTES_ENVIO = "Abonas EN TRANSFERENCIA una seña en el encargo y el restante previo a su envio"
+_RX_DOS_PARTES = re.compile(r"\b(?:en|las|los|son) (?:2|dos) (?:veces|partes)\b")
+_RX_PREGUNTA_ALGO_MAS = re.compile(r"\b(?:cuanto|cuanta|cuando|donde|cual|tard\w*|demora\w*|garantia|envian)\b")
+
+
+def dos_partes(cotizacion) -> str:
+    pedido = (cotizacion or {}).get("pedido") or {}
+    return DOS_PARTES_TALLER if pedido.get("modalidad") == "caba" else DOS_PARTES_ENVIO
+
+
 def respuesta_a_la_pregunta(texto, cotizacion) -> str | None:
-    """«pagar», «visitar» o None: qué contestó el cliente a la pregunta de la última cotización.
+    """«pagar», «visitar», «dos_partes» o None: qué contestó el cliente a la pregunta de la última cotización.
 
     `cotizacion` es la última cotización aceptada de la conversación (la fila del registro de
     buscar_precio). Si no terminó con la pregunta de la promo, None.
@@ -158,6 +172,9 @@ def respuesta_a_la_pregunta(texto, cotizacion) -> str | None:
     plano = _plano(texto)
     if not plano or _RX_PREGUNTA_DE_PRECIO.search(plano):
         return None
+    if (_RX_DOS_PARTES.search(plano) and ("?" in texto or re.search(r"\b(?:como|se puede|puedo)\b", plano))
+            and not _RX_PREGUNTA_ALGO_MAS.search(plano)):
+        return "dos_partes"
     if _RX_QUIERE_ENCARGAR.search(plano) and not _RX_NO_AVANZA.search(plano):
         return "pagar"
     pregunta = "?" in texto or "¿" in texto or bool(_RX_PREGUNTA_POR_EL_MEDIO.search(plano))

@@ -693,7 +693,9 @@ def _presenta_la_modalidad(oracion: str) -> bool:
     """No agrega nada a la primera mitad de la literal («Hacemos envios a todo el pais y …»)."""
     raices = _raices(oracion)
     return (
-        not re.search("[?¿]", oracion)
+        # 17/12: «¿Hacemos envíos a todo el país y nuestro taller está en CABA. Quisieras…» abre el
+        # signo en la oración equivocada; sin «?» al final no es una pregunta.
+        "?" not in oracion
         and len(raices) >= 2
         and (raices <= _RAICES_PRESENTA_MODALIDAD or _parecido(raices, _RAICES_PRESENTA_MODALIDAD) >= 0.6)
     )
@@ -883,13 +885,27 @@ def sin_afirmar_disponibilidad(texto: str) -> str:
 # Ronda del 14/12 (D1), decisión de Mateo: durante la promo de diciembre no se nombra el 10% de
 # descuento por transferencia ni un «valor de lista». El modelo los usó para explicar por qué en
 # cuotas el total es otro; esa explicación no es del guion.
-_RE_DESCUENTO_QUE_NO_VA = re.compile(r"\b10\s*%|\bdiez por ciento\b|\b(?:valor|precio)s? de lista\b", _A)
+# 17/12 (M2): tampoco que en cuotas sale lo mismo que por transferencia: en la promo da más.
+_RE_DESCUENTO_QUE_NO_VA = re.compile(
+    r"\b10\s*%|\bdiez por ciento\b|\b(?:valor|precio)s? de lista\b"
+    r"|\b(?:mismo (?:valor|precio|total|importe)|lo mismo|igual)\b[^.?!\n]*\b(?:cuotas|credito)\b"
+    r"|\b(?:cuotas|credito)\b[^.?!\n]*\b(?:mismo (?:valor|precio|total|importe)|lo mismo|igual)\b", _A)
 
 
 def sin_descuento_por_transferencia(texto: str) -> str:
     """Saca las oraciones que nombran el 10% por transferencia o un valor de lista."""
     return _sin_oraciones(
         texto, lambda oracion, _i, _todas: bool(_RE_DESCUENTO_QUE_NO_VA.search(_sin_tildes(oracion))))
+
+
+# Prueba del 17/12 (P4): «El tema del logo lo confirma Candela, que ve factibilidad e inclusión con vos».
+# Son palabras de las instrucciones, no para el cliente (D2 del 14/12: nada de lenguaje interno).
+_RE_JERGA = re.compile(r",?\s*(?:que|quien|ya que|porque)\s[^.?!,\n]*\b(?:factibilidad|inclusi[oó]n)\b[^.?!\n]*", re.I)
+
+
+def sin_jerga(texto: str) -> str:
+    """Saca la aclaración que nombra la factibilidad o la inclusión."""
+    return _RE_JERGA.sub("", texto) if isinstance(texto, str) else texto
 
 
 # Ronda del 14/12 (A1), decisión de Mateo: si el turno pasa a Candela y el cliente además preguntó
@@ -910,6 +926,9 @@ def respuestas_antes_del_pase(raw) -> list:
     if not isinstance(raw, str):
         return []
     limpio = raw.replace("\u200b", "")
+    # Prueba del 17/12 (N1): «La confección lleva 5 días hábiles… El costo de envío te lo confirma
+    # Candela.» perdía el párrafo entero. Se saca solo la oración que habla del pase.
+    limpio = _sin_oraciones(limpio, lambda oracion, _i, _todas: bool(_RE_HABLA_DEL_PASE.search(_sin_tildes(oracion))))
     return [p for p in _parrafos_de_respuesta(limpio, {"continuacion_obligatoria": ""}, "")
             if re.search(r"[a-zA-Z]", p) and not _RE_HABLA_DEL_PASE.search(_sin_tildes(p))]
 

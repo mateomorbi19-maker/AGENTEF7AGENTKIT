@@ -344,6 +344,48 @@ def _fundas_que_son_tipo_tapizado(pedido, contexto: ContextoTurno):
                                     for c in consultas]}
 
 
+_RX_NOMBRA_LAS_CUOTAS = re.compile(r"\b(?:cuotas?|cr[eé]dito)\b", re.I)
+
+
+def _pregunta_por_las_cuotas(pedido, contexto: ContextoTurno):
+    """Ya tiene la cotización, pregunta por las cuotas y el modelo volvió a pedir la transferencia.
+
+    Prueba del 17/12 (M2): a «ósea sale mismo en crédito que en transferencia?» se le reenviaba la
+    misma cotización. Va la de las 3 cuotas (decisión de Mateo del 14/12, E1 y E5).
+    """
+    if not isinstance(pedido, dict) or pedido.get("metodo_pago") not in (None, "transferencia"):
+        return pedido
+    ultima = ultima_cotizacion_aceptada(contexto.sesion)
+    if not _RX_NOMBRA_LAS_CUOTAS.search(contexto.texto_cliente or "") or not promo.con_la_pregunta(ultima):
+        return pedido
+    anterior = ultima.get("pedido") or {}
+
+    def claves(p):
+        return {(c.get("producto"), str(c.get("modelo") or "").lower())
+                for c in p.get("consultas") or [] if isinstance(c, dict)}
+    if anterior.get("metodo_pago") not in (None, "transferencia") or claves(pedido) != claves(anterior):
+        return pedido
+    return {**pedido, "metodo_pago": "cuotas"}
+
+
+def productos_cotizados(sesion) -> list[tuple[str, str | None, int | None]]:
+    """(producto, modelo, año) de lo que ya se cotizó en esta conversación, sin repetir y en orden."""
+    vistos: dict = {}
+    for clave, fila in sesion.registro("precios").items():
+        partes = str(clave).split(":")
+        if (not isinstance(fila, dict) or fila.get("estado") != "aceptado" or len(partes) != 5
+                or not _RX_MESSAGE_ID.search(partes[3]) or int(partes[3]) <= int(sesion.epoca or 0)):
+            continue  # lo anterior al último «borrar» no cuenta
+        bien = {i.get("producto") for i in (fila.get("resultado") or {}).get("items") or []
+                if isinstance(i, dict) and i.get("estado") == "cotizado"}
+        for c in (fila.get("pedido") or {}).get("consultas") or []:
+            if isinstance(c, dict) and c.get("producto") in bien:
+                cotizado = (c["producto"], c.get("modelo"), c.get("anio"))
+                vistos.pop(cotizado, None)
+                vistos[cotizado] = True
+    return list(vistos)
+
+
 def ejecutar(pedido, contexto: ContextoTurno, *,
              leer_hojas: Callable[[list[str]], list[dict]] | None = None) -> dict:
     """Corre buscar_precio con el pedido del modelo. Devuelve el objeto que ve el modelo.
@@ -353,6 +395,7 @@ def ejecutar(pedido, contexto: ContextoTurno, *,
     try:
         pedido = _sin_tipo_tapizado_no_pedido(pedido, contexto)
         pedido = _fundas_que_son_tipo_tapizado(pedido, contexto)
+        pedido = _pregunta_por_las_cuotas(pedido, contexto)
     except Exception:  # la regla no puede romper la herramienta
         pass
     try:

@@ -55,6 +55,7 @@ from .prompt import (
     responde_sin_elegir_funda,
     leer_metadatos_catalogo,
     interesa_comparar,
+    nombra_funda_completa,
     nombra_fundas,
     nombra_tapizado,
     nombra_tipo_tapizado,
@@ -75,6 +76,7 @@ from .salida import (
     salida_comercial_confirmada,
     sin_afirmar_disponibilidad,
     sin_descuento_por_transferencia,
+    sin_jerga,
     sin_negar_fotos,
     sin_pregunta_de_comparacion,
     texto_para_memoria,
@@ -116,6 +118,19 @@ def _deja_el_tipo_tapizado(texto: str) -> bool:
         return True
     return vuelve_a_las_fundas_a_medida(texto) and not _RX_MEDIO_DE_PAGO.search(plano)
 
+
+# Prueba del 17/12, con la forma de escribir de los dueños.
+_RX_LOS_DOS = re.compile(r"\b(?:(?:los|las) (?:dos|tres|2|3)|amb[ao]s|tod[oa]s?|cada un[ao])\b")
+_RX_AGREGA_PRODUCTO = {
+    "alfombra": re.compile(r"\balfombras?\b"), "cubrevolante": re.compile(r"\b(?:cubre ?)?volantes?\b")}
+# «de qué material son las alfombras?», «cómo se limpian?»: pregunta otra cosa, no el precio.
+_RX_NO_PIDE_PRECIO = re.compile(
+    r"\b(?:no|sin|material\w*|como|color\w*|disen\w*|cual\w*|incluye\w*|garantia|tard\w*|demora\w*|lav\w*|limpi\w*"
+    r"|fotos?|videos?|muestr\w*|mostr\w*|ver|logos?|gracias)\b")
+_RX_HACEN_ENVIOS = re.compile(r"\b(?:hace[ns]|tienen|realizan) envios?\b|\benvian (?:a|al)\b")
+HACEMOS_ENVIOS = "Si, hacemos envios a todo el pais"
+_RX_ANIO = re.compile(r"\b(?:19|20)\d\d\b")
+_RX_DICE_EL_VEHICULO = re.compile(r"\b(?:tengo|es|para|otr[ao]) (?:un|una|el|la|mi)\b")
 
 MARCA_PREGUNTA_MODALIDAD = "envio o colocarlo en nuestro taller"
 # Repetición de la conversación 14 (25/11): el mismo mensaje no sale dos veces en este lapso.
@@ -478,6 +493,10 @@ class AgenteF7:
             # Pide precio sin haber nombrado ningún producto: toca la pregunta del paso 1.
             de_la_lista = "preguntar"
         estado["lista_de_productos"] = detalle["lista_de_productos"] = de_la_lista
+        cotizados = precios.productos_cotizados(sesion)
+        if len(cotizados) > 1 and _RX_LOS_DOS.search(_plano(texto)):
+            estado["ya_cotizados"] = detalle["ya_cotizados"] = "; ".join(
+                " ".join(str(d) for d in c if d) for c in cotizados)
         armado = ensamblar_prompt(
             estado, bloques, fecha_buenos_aires(), leer_metadatos_catalogo()
         )
@@ -496,7 +515,9 @@ class AgenteF7:
             # manden otra vez. Lo que ya tiene se repite solo si lo pide o si el modelo lo marca.
             reenvio_solo_marcado=not (pedido["reenvio"] or pedido["pide_envio"]),
             texto_cliente=texto,
-            comparacion_permitida=comparacion_permitida,
+            # 17/12 (V4): «tenés fundas completas en cuero?» pregunta por la otra funda. Si el modelo
+            # manda el video comparativo, sale.
+            comparacion_permitida=comparacion_permitida or nombra_funda_completa(texto),
             # Campaña del 6/12 (C05 y C07): la cotización nombra el vehículo como lo nombró el cliente.
             textos_cliente=tuple(del_cliente),
             fundas_tipo_tapizado=fundas_tt,
@@ -584,6 +605,8 @@ class AgenteF7:
 
         raw = _texto_de(respuesta)
         detalle["salida_modelo"] = raw
+        if self._cotizar_lo_agregado(texto, contexto, pasos, por_nombre, detalle, pedido):
+            raw = ""  # «Sí, tenemos, te mandé info» no va después del precio
         if contexto.modalidad_confirmada != modalidad and contexto.modalidad_confirmada in ("caba", "envio"):
             # Ronda del 14/12 (A3): buscar_precio aceptó la modalidad que leyó el modelo. Queda anotada.
             sesion.registro("turno")["modalidad_leida"] = {
@@ -636,7 +659,7 @@ class AgenteF7:
             escrito = sin_negar_fotos(frases_tal_cual(corregir_frases(escrito), literales), catalogo)
             if not cotizo:
                 escrito = sin_afirmar_disponibilidad(escrito)
-            if not comparacion_permitida:
+            if not contexto.comparacion_permitida:
                 escrito = sin_pregunta_de_comparacion(escrito)
             # Conversación 14 (24/11): la pregunta por el producto sale tal cual y una sola vez (después,
             # la lista de productos), y la de retapizar no sale cuando no corresponde.
@@ -651,7 +674,7 @@ class AgenteF7:
                 escrito = sin_pregunta_de_retapizar(escrito, pregunta_1bis)
                 if escrito != antes and "retapizar" not in sacadas:
                     sacadas.append("retapizar")
-            escrito = una_sola_pregunta(escrito)
+            escrito = sin_jerga(una_sola_pregunta(escrito))
             if promo.vigente():
                 escrito = sin_descuento_por_transferencia(escrito)  # D1 (14/12)
             return forzada or escrito
@@ -662,6 +685,9 @@ class AgenteF7:
         forzada = None
         if not pasos and detalle["derivacion_automatica"] is None:
             forzada = pregunta_1 if de_la_lista == "preguntar" else lista if de_la_lista == "listar" else None
+            # 17/12 (E1): «Precio / Partner / Hacen envíos» recibía solo la pregunta por el producto.
+            if de_la_lista == "preguntar" and _RX_HACEN_ENVIOS.search(_plano(texto)):
+                forzada = HACEMOS_ENVIOS + "\n\n" + pregunta_1
 
         # Conversación 14 (24/11): los filtros corren sobre lo que escribió el modelo. Lo que dejó
         # dicho una herramienta (la aclaración de precios, el texto del pase) sale como está.
@@ -729,7 +755,15 @@ class AgenteF7:
             pregunto = "?" in texto or bool(_RX_PREGUNTA_DEL_CLIENTE.search(_plano(texto)))
             ultimo = sesion.registro("turno").get("ultimo") or {}
             llano = _plano(salida_final)
-            if (llano and not pregunto and ultimo.get("texto") == llano and ultimo.get("epoca") == sesion.epoca
+            # 17/12 (E3): «Tengo una hilux 2017 / Y una jeep renegade» después de la pregunta de envío o
+            # taller quedaba en silencio. Si trae un dato nuevo, la pregunta se repite.
+            previo = _plano(" ".join(humanos_previos))
+            llano_cliente = _plano(texto)
+            dato_nuevo = (any(a not in previo for a in _RX_ANIO.findall(llano_cliente))
+                          or bool(_RX_DICE_EL_VEHICULO.search(llano_cliente))
+                          or any(rx.search(llano_cliente) and not rx.search(previo)
+                                 for rx in _RX_AGREGA_PRODUCTO.values()))
+            if (llano and not pregunto and not dato_nuevo and ultimo.get("texto") == llano and ultimo.get("epoca") == sesion.epoca
                     and time.time() - (ultimo.get("t") or 0) < REPETICION_SEGUNDOS
                     and not any(g.tipo != "saludo" for g in sesion.salientes)):
                 detalle["repetido"] = True
@@ -753,6 +787,14 @@ class AgenteF7:
                 # (si el cliente pidió videos o fotos, es otro pedido: no se agrega), o está
                 # cotizando fundas a medida sin haberlas presentado nunca.
                 partes = self._presentacion_con_video(partes, contexto, pasos, detalle)
+                # 17/12 (P5): después de la presentación va la pregunta de envío o taller (paso 3 del
+                # guion). Una vez el modelo mandó solo el video y el cliente quedó sin nada que contestar.
+                if (contexto.modalidad_confirmada == "sin_confirmar" and detalle.get("fase") != "multimedia"
+                        and detalle["derivacion_automatica"] is None and not any("?" in p for p in partes)
+                        and not any(g.tipo in ("cotizacion", "derivacion") for g in sesion.salientes)):
+                    detalle["pregunta_de_modalidad_agregada"] = True
+                    partes = [*partes, *partir_respuesta_f7(precios.PREGUNTA_MODALIDAD)]
+                    self.memoria[-1] = ("ai", (self.memoria[-1][1] + "\n\n" + precios.PREGUNTA_MODALIDAD).strip())
             for parte in partes:
                 self._mandar_texto(sesion, parte)
             # Prueba del 21/11 (R20): el horario y la dirección tienen frase fija en el guion. Si el
@@ -785,6 +827,41 @@ class AgenteF7:
                 )
         return resultado()
 
+    def _cotizar_lo_agregado(self, texto, contexto, pasos: list, por_nombre: dict, detalle: dict, pedido: dict) -> bool:
+        """Cotiza la alfombra o el cubrevolante que el cliente agregó, si el modelo no lo hizo.
+
+        Prueba del 17/12 (D1): con las fundas cotizadas y el envío elegido, a «Tenes cubre volante / Y
+        alfombras» le llegaron los videos sin el precio. Paso 5 del guion: con producto, modelo y
+        modalidad se cotiza sin otra pregunta.
+        """
+        usadas = {(p.get("action") or {}).get("tool") for p in pasos}
+        llano = _plano(texto)
+        if (usadas & {"buscar_precio", "derivar_humano"} or contexto.modalidad_confirmada not in ("caba", "envio")
+                or detalle.get("fase") == "multimedia" or any(pedido.get(k) for k in ("fotos", "video", "reenvio"))
+                or _RX_NO_PIDE_PRECIO.search(llano)):
+            return False
+        cotizados = precios.productos_cotizados(self.sesion)
+        ya = {c[0] for c in cotizados}
+        nuevos = [p for p, rx in _RX_AGREGA_PRODUCTO.items() if rx.search(llano) and p not in ya]
+        vehiculos = {(str(m).lower()): (m, a) for _, m, a in cotizados if m}
+        if not nuevos or not cotizados or ("alfombra" in nuevos and len(vehiculos) != 1):
+            return False
+        consultas = []
+        for producto in nuevos:
+            consulta = {"producto": producto}
+            if producto == "alfombra":
+                modelo, anio = next(iter(vehiculos.values()))
+                consulta["modelo"] = modelo
+                if anio:
+                    consulta["anio"] = anio
+            consultas.append(consulta)
+        por_nombre["buscar_precio"].invoke({
+            "name": "buscar_precio", "id": "cotizar-lo-agregado", "type": "tool_call",
+            "args": {"pedido": {"consultas": consultas, "modalidad": contexto.modalidad_confirmada,
+                                "tipo_solicitud": "consulta", "metodo_pago": "transferencia"}}})
+        detalle["cotizacion_de_lo_agregado"] = nuevos
+        return True
+
     def _responder_a_la_promo(self, respuesta, texto, contexto, bloques, detalle, resultado,
                               cotizacion=None) -> ResultadoTurno:
         """Contesta la pregunta de la promo de diciembre sin el modelo (decisión de Mateo del 1/12)."""
@@ -796,6 +873,9 @@ class AgenteF7:
         elif respuesta == "repreguntar":
             # C03 (8/12): eligió una de las fundas ya cotizadas. Va la pregunta de su cotización.
             dicho = promo.pregunta_de(cotizacion)
+            self.sesion.mandar("texto", dicho)
+        elif respuesta == "dos_partes":
+            dicho = promo.dos_partes(cotizacion)
             self.sesion.mandar("texto", dicho)
         else:
             frases = [frase for _, frase in frases_de_ubicacion_y_horario(bloques)]

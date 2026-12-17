@@ -1177,6 +1177,8 @@ def test_la_cabina_sin_anios_no_absorbe_el_anio_que_la_otra_no_cubre():
 from agente.f7.precios.motor import clave_opcion  # noqa: E402
 
 EL_208 = [{"producto": "fundas", "modelo": "208"}]
+# Dos filas con distinto importe según el año: acá sí hay que preguntarlo.
+UNA_DUSTER = [{"producto": "fundas", "modelo": "Duster"}]
 # Pedido de Mateo del 1/12 (conversación 14): antes, «Para fundas, ¿cuál de estas opciones
 # corresponde a tu vehículo: 208 GT o 208?» y «…: DUSTER o DUSTER 2017+?».
 ANIO_DE_TU_VEHICULO = "De qué año es tu vehículo?"
@@ -1191,16 +1193,15 @@ COTIZACION_DUSTER_2017 = ("El juego completo de fundas a medida para Duster (5 p
                           "transferencia.")
 
 
-def test_el_208_pregunta_el_anio_y_con_el_anio_cotiza_el_208():
-    sesion = SesionLocal(conversation_id=7)
-    r, ctx = campana(EL_208, sesion)
-    assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas" and textos(ctx) == []  # la primera vez pregunta
-    assert "opciones" not in r["items"][0]  # la lista «208 GT o 208» ya no viaja
-    # El cliente contesta el año. La planilla no trae años para el 208: se cotiza el que nombró.
-    r, ctx = campana([{"producto": "fundas", "modelo": "208", "anio": 2019}], sesion)
-    assert textos(ctx) == [COTIZACION_208]
-    assert r["estado"] == "cotizado" and r["continuacion_obligatoria"] == ""
-    assert r["items"][0]["modelo"] == "208"
+def test_el_208_se_cotiza_sin_preguntar_el_anio():
+    # 17/12: con cualquier año se cotiza la fila «208» (la planilla no trae años para el 208 ni el
+    # 208 GT). Preguntarlo no cambiaba nada; el 1/12 se preguntaba igual. El GT, solo si lo nombra.
+    r, ctx = campana(EL_208)
+    assert textos(ctx) == [COTIZACION_208.replace(" 2019", "")] and r["estado"] == "cotizado"
+    r, ctx = campana([{"producto": "fundas", "modelo": "208", "anio": 2019}])
+    assert textos(ctx) == [COTIZACION_208] and r["items"][0]["modelo"] == "208"
+    _, ctx = campana([{"producto": "fundas", "modelo": "208 GT"}])
+    assert "$157.000" in textos(ctx)[0]
 
 
 @pytest.mark.parametrize("respuesta, texto", [
@@ -1219,8 +1220,9 @@ def test_duster_pregunta_el_anio_y_con_el_anio_cotiza_la_fila_que_corresponde(re
 
 
 @pytest.mark.parametrize("primero, despues, texto", [
-    ("Peugeot 208", {"modelo": "Peugeot 208", "anio": 2019}, COTIZACION_208),  # la marca no cambia el nombre
-    ("208", {"modelo": "peugeot 208", "anio": 2019}, COTIZACION_208),
+    ("Renault Duster", {"modelo": "Renault Duster", "anio": 2019},  # la marca no cambia el nombre
+     COTIZACION_DUSTER_2019.replace("para Duster", "para Renault Duster")),
+    ("Duster", {"modelo": "renault duster", "anio": 2012}, COTIZACION_DUSTER.replace("para Duster", "para Renault Duster")),
     ("Renault Duster", {"modelo": "Renault DUSTER 2017+"},
      COTIZACION_DUSTER_2017.replace("para Duster", "para Renault Duster")),
 ])
@@ -1247,24 +1249,24 @@ def test_el_rango_escrito_junto_al_modelo_alcanza_para_cotizar():
 
 
 def test_otra_llamada_en_el_mismo_turno_no_es_la_respuesta_del_cliente():
-    _, ctx = campana(EL_208)
-    r, _ = campana(EL_208, ctx=ctx)  # el modelo reintenta sin que el cliente haya visto la pregunta
+    _, ctx = campana(UNA_DUSTER)
+    r, _ = campana(UNA_DUSTER, ctx=ctx)  # el modelo reintenta sin que el cliente haya visto la pregunta
     assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas" and textos(ctx) == []
     assert "requiere_derivacion" not in r
 
 
 def test_si_no_contesta_el_anio_la_pregunta_no_se_repite_y_pasa_a_una_persona():
     sesion = SesionLocal(conversation_id=7)
-    campana(EL_208, sesion)
-    r, ctx = campana(EL_208, sesion)  # el cliente contestó otra cosa y el modelo manda lo mismo
+    campana(UNA_DUSTER, sesion)
+    r, ctx = campana(UNA_DUSTER, sesion)  # el cliente contestó otra cosa y el modelo manda lo mismo
     assert pasa_a_una_persona(r) and textos(ctx) == []
 
 
 def test_las_opciones_ofrecidas_antes_de_borrar_no_cuentan():
     sesion = SesionLocal(conversation_id=7)
-    campana(EL_208, sesion)
+    campana(UNA_DUSTER, sesion)
     sesion.epoca = sesion.nuevo_message_id()  # el cliente escribió «borrar»
-    r, ctx = campana(EL_208, sesion)
+    r, ctx = campana(UNA_DUSTER, sesion)
     assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas" and textos(ctx) == []
     assert "requiere_derivacion" not in r
 
@@ -1287,16 +1289,16 @@ def test_las_opciones_ofrecidas_quedan_en_un_registro_de_la_sesion():
 
 def test_la_pregunta_del_anio_no_deja_opciones_anotadas():
     sesion = SesionLocal(conversation_id=7)
-    campana(EL_208, sesion)
+    campana(UNA_DUSTER, sesion)
     assert sesion.registro("precios_aclaraciones")["0"]["ofrecidas"] == {}
 
 
 def test_el_motor_elige_por_nombre_solo_entre_las_ofrecidas():
-    consulta = {"producto": "fundas", "modelo": "208"}
+    consulta = {"producto": "fundas", "modelo": "Duster"}
     assert item_campana(consulta)["estado"] == "requiere_aclaracion"
-    assert item_campana(consulta, ofrecidas={"duster"})["estado"] == "requiere_aclaracion"
-    item = item_campana(consulta, ofrecidas={"208 gt", "208"})
-    assert (item["estado"], item["modelo"]) == ("cotizado", "208")
+    assert item_campana(consulta, ofrecidas={"208"})["estado"] == "requiere_aclaracion"
+    item = item_campana(consulta, ofrecidas={"duster", "duster 2017+"})
+    assert (item["estado"], item["modelo"]) == ("cotizado", "DUSTER")
 
 
 HOJA_2008 = {"title": "Fundas a medida", "sheetId": 877828453, "values": [
@@ -1358,7 +1360,7 @@ def test_otra_llamada_en_el_mismo_turno_no_cuenta_como_repeticion():
 def test_si_en_el_medio_devolvio_otra_cosa_se_vuelve_a_preguntar():
     sesion = SesionLocal(conversation_id=7)
     campana(PARTNER_3_PLAZAS, sesion)
-    r, _ = campana(EL_208, sesion)
+    r, _ = campana(UNA_DUSTER, sesion)
     assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas"
     r, _ = campana(PARTNER_3_PLAZAS, sesion)
     assert r["continuacion_obligatoria"] == OPCIONES_PARTNER and "requiere_derivacion" not in r
@@ -1483,14 +1485,14 @@ def test_un_lote_anterior_a_borrar_no_toca_la_memoria():
     sesion = SesionLocal(conversation_id=7)
     ctx = contexto(sesion)
     sesion.epoca = sesion.nuevo_message_id()  # llegó «borrar» después del lote
-    herramienta.ejecutar(pedido(EL_208), ctx, leer_hojas=lector_campana)
+    herramienta.ejecutar(pedido(UNA_DUSTER), ctx, leer_hojas=lector_campana)
     assert sesion.registro("precios_aclaraciones") == {}
 
 
 def test_si_la_memoria_no_se_puede_leer_la_herramienta_contesta_igual():
     sesion = SesionLocal(conversation_id=7)
     sesion.registro("precios_aclaraciones")["0"] = {"otra": "cosa"}
-    r, _ = campana(EL_208, sesion)
+    r, _ = campana(UNA_DUSTER, sesion)
     assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas"
     r, ctx = campana(PARTNER, sesion)
     assert r["envio"]["estado"] == "aceptado" and textos(ctx) == [COTIZACION_PARTNER]
@@ -2432,11 +2434,11 @@ HOJA_208_ALFOMBRA = {"title": "Termoformadas", "sheetId": 0, "values": [
     ["Peugeot", "Peugeot 208 Generacion 2 2020+", 377000, 387079]]}
 
 
-def test_el_208_de_fundas_pregunta_el_anio_y_cotiza_el_que_nombro_el_cliente():
+def test_el_208_de_fundas_cotiza_el_que_nombro_el_cliente_con_o_sin_anio():
     # La planilla no trae años para «208» y «208 GT»: el año no los distingue. Se cotiza el que
     # el cliente nombró tal cual, y el GT solo si lo nombra.
     item = item_de(HOJA_208_FUNDAS, {"producto": "fundas", "modelo": "208"})
-    assert item["motivo"] == "De qué año es tu vehículo?" + " Pregunto para confirmar que contemos con las medidas para las fundas" and "opciones" not in item
+    assert (item["estado"], item["modelo"], item["precios"]["transferencia"]) == ("cotizado", "208", 427350)
     item = item_de(HOJA_208_FUNDAS, {"producto": "fundas", "modelo": "208", "anio": 2019})
     assert (item["estado"], item["modelo"], item["precios"]["transferencia"]) == ("cotizado", "208", 427350)
     item = item_de(HOJA_208_FUNDAS, {"producto": "fundas", "modelo": "208 GT"})

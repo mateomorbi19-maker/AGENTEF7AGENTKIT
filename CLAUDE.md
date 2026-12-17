@@ -160,6 +160,24 @@ Pedido de Mateo del 1/12/2026: los dueños aplican valores promocionales hasta e
   - Demoras de 52 y 69 s en el último mensaje de B2.
   - Siguen abiertos los cuatro puntos de «Avisado a Mateo, sin definir» y el de tipo tapizado sin medidas con envío (B1).
 
+## Prueba como los dueños (17/12)
+
+Pedido de Mateo: simular conversaciones como las que hacen los dueños (Alan, conversación 14 de Chatwoot, y Melanie, conversación 10), con tope de USD 4. 24 conversaciones contra el modelo real y la planilla de diciembre; 9 fallaron, se corrigieron y se repitieron (117 mensajes, USD 3,41). Resultado final: 19 bien, 5 para mejorar, 0 con errores. Transcripciones en `datos/prueba-duenos-2026-12-17.json`. Pruebas en `tests/test_f7_duenos_17_12.py`. Subido a GitHub el 17/12 a pedido de Mateo; el despliegue en Easypanel lo hace él.
+
+- **Auditoría de precios, sin el modelo:** unas 280 formas de nombrar el vehículo en fundas a medida, por envío y taller, contra la planilla real: 546 cotizaciones bien, 0 mal. Antes se corrigió la búsqueda (`precios/vehiculos.py`, `precios/motor.py`): RAM, Range Rover, Gol Power, alfombra de Vento 2011-18; «Corolla Cross» y «C3 Aircross» no toman el precio del Corolla ni del C3 si la hoja no los tiene.
+- **No se pregunta el año si no cambia el precio** (208, Ranger): `igual_con_cualquier_anio` en `motor.py`. Lo decidió Claude a partir de D2 (14/12); reemplaza en esos casos la regla del 1/12. Avisado a Mateo.
+- **Alfombra de SW4 sin más** cotiza la de 1ra y 2da fila, no el combo con baúl. Lo decidió Claude; Mateo lo tiene que confirmar.
+- Lo que se corrigió de la conversación:
+  - Si suma alfombra o cubrevolante con vehículo y modalidad ya definidos y el modelo no cotiza, cotiza el código (`_cotizar_lo_agregado` en `turno.py`).
+  - «Los dos precios en efectivo y en cuotas»: el turno le dice al modelo qué se cotizó (`productos_cotizados`, aviso «YA COTIZADO»).
+  - «Sale lo mismo en crédito?» recibe las 3 cuotas (`_pregunta_por_las_cuotas` en `precios/herramienta.py`). No sale ninguna oración que diga que en cuotas es el mismo valor.
+  - «Cómo se abona en 2 veces» se contesta sin el modelo (`dos_partes` en `promo.py`). Texto armado por Claude con las palabras de las cotizaciones de Mateo.
+  - Antes del pase se saca solo la oración que nombra a Candela, no el párrafo entero: el plazo sale.
+  - «Precio / Partner / Hacen envíos» contesta «Si, hacemos envios a todo el pais» antes de la pregunta por el producto.
+  - «Fundas completas en cuero» permite mostrar el tipo tapizado; preguntar la diferencia ya no cuenta como elegirlo.
+  - Después de la presentación de fundas, si falta la modalidad y el modelo no pregunta nada, la pregunta la agrega el código. Un vehículo, un año o un producto nuevo después de esa pregunta ya no queda en silencio. Estos dos están probados solo con el modelo de mentira.
+- **Esperan a Mateo:** si «lo confirma Candela» (logo, tiempo de envío) debe pasar la conversación; «qué me recomendás?» después de la pregunta de modalidad se entiende como envío o taller; «en efectivo qué precio tendría?» reenvía la cotización entera; el total del combo en cuotas dice «sin interés» y da más.
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.

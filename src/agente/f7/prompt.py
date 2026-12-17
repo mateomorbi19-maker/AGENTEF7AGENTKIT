@@ -313,11 +313,18 @@ def elige_tipo_tapizado(texto: object, las_dos_recien_ofrecidas: bool = False) -
     t = _sin_tildes(texto)
     if pide_tapizar(t):
         return False
+    if _RX_COMPARA_FUNDAS.search(t):
+        return False  # 17/12 (E2): «cuál es la diferencia de tipo tapizado y fundas a medida» pregunta, no elige
     if _RX_TIPO_TAPIZADO.search(t):
         return True
     if _RX_OTRO_PRODUCTO.search(t):
         return False
     return bool(_RX_FUNDA_COMPLETA.search(t)) or (las_dos_recien_ofrecidas and bool(_RX_LA_SEGUNDA.search(t)))
+
+
+def nombra_funda_completa(texto: object) -> bool:
+    """¿Nombra la funda completa de cuero («tenés fundas completas en cuero?»)? Es la tipo tapizado."""
+    return bool(_RX_FUNDA_COMPLETA.search(_sin_tildes(texto)))
 
 
 def elige_fundas_a_medida(texto: object, las_dos_recien_ofrecidas: bool = False) -> bool:
@@ -773,6 +780,14 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
             "recorrido (su material si todavía no lo vio, el modelo del vehículo si falta, la modalidad si falta y "
             "buscar_precio con producto tipo tapizado). Lo que pregunte de estas fundas (plazos, garantía) es de "
             "tipo tapizado. No hagas la presentación de fundas a medida ni mandes su video, y no cotices fundas a medida."
+        )
+    # Prueba del 17/12 (V2): con varios productos cotizados, «pasame los dos precios en efectivo y en
+    # cuotas» recibió solo el último.
+    if entrada.get("ya_cotizados"):
+        contexto += (
+            f"\n- YA COTIZADO EN ESTA CONVERSACIÓN: {entrada['ya_cotizados']}. El cliente habla de varios a la vez: "
+            "llamá buscar_precio con todos los productos a los que se refiere en la misma consulta (si dice «los dos» "
+            "y hay más, los últimos dos), y una vez por cada medio de pago que nombre."
         )
     if entrada.get("reenvio_pedido") is True:
         contexto += "\n" + _aviso_de_reenvio(entrada.get("multimedia_registrada"), metadatos)
