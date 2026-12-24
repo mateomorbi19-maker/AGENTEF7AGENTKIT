@@ -37,7 +37,11 @@ from .estado import desempaquetar, empaquetar
 from .local import Globo, SesionLocal
 from .multimedia.seleccion import cargar_catalogo
 from .prompt import RUTA_PROMPT, leer_bloques
+from .textos import ACK_ACTIVAR, ACK_APAGAR
 from .turno import AgenteF7, ResultadoTurno, _es_humano
+
+# La fila de `f7_ajustes` que dice si los dueños apagaron el agente.
+AJUSTE_AGENTE = "agente"
 
 registro = logging.getLogger("agente.f7.produccion")
 
@@ -129,6 +133,8 @@ class AtencionF7:
         self._candado = threading.Lock()
         # Cómo salió la lectura de la planilla de precios al arrancar (lo muestra el /salud).
         self.estado_de_la_planilla = "sin revisar"
+        # Si los dueños apagaron el agente (24/12). None: todavía no se leyó de la base.
+        self._apagado: bool | None = None
 
     # -- Al arrancar -------------------------------------------------------------
 
@@ -147,6 +153,8 @@ class AtencionF7:
             leer_bloques(self.ruta_prompt)
         except Exception as e:
             raise ErrorDeArranque(f"No se pudo leer el guion de F7 ({self.ruta_prompt}): {e}") from e
+        if self.apagado():
+            registro.warning("El agente arranca APAGADO: los dueños mandaron «apagar». Vuelve con «activar».")
         problemas = piezas_con_problemas(self.carpeta_media)
         if problemas:
             raise ErrorDeArranque(
@@ -173,6 +181,47 @@ class AtencionF7:
                 e,
             )
         return self.estado_de_la_planilla
+
+    # -- «apagar» y «activar» ------------------------------------------------------
+    # Pedido de Mateo del 24/12: los dueños apagan y prenden el agente escribiéndole por WhatsApp.
+    # Vale para todas las conversaciones y todas las bandejas, y se guarda en la base: un
+    # reinicio o un despliegue no lo vuelve a prender.
+
+    def apagado(self) -> bool:
+        """Si el agente está apagado por los dueños. Si la base no contesta, sigue atendiendo."""
+        if self._apagado is None:
+            leer = getattr(self.almacen, "leer_ajuste", None)
+            try:
+                self._apagado = bool(leer) and leer(AJUSTE_AGENTE) == "apagado"
+            except Exception as e:
+                registro.error("No se pudo leer si el agente está apagado (%s): sigue atendiendo", e)
+                return False
+        return self._apagado
+
+    def ejecutar_comando(self, conversacion: str, comando: str) -> str:
+        """«apagar» o «activar», escrito por un dueño: cambia el estado, lo guarda y confirma.
+
+        Primero se guarda y recién después se confirma: si no se pudo guardar, falla sin confirmar.
+        Devuelve la confirmación que se mandó.
+        """
+        conversacion = str(conversacion)
+        apagar = comando == "apagar"
+        self.almacen.guardar_ajuste(AJUSTE_AGENTE, "apagado" if apagar else "activo")
+        self._apagado = apagar
+        registro.warning("[%s] un dueño mandó «%s»: el agente queda %s", conversacion, comando,
+                         "APAGADO" if apagar else "activo")
+        confirmacion = ACK_APAGAR if apagar else ACK_ACTIVAR
+        ident = self.canal.enviar_texto(conversacion, confirmacion)
+        self._anotar(conversacion, ResultadoTurno([], {"lote": comando, "accion": comando}),
+                     {"enviados": [{"tipo": "texto", "chatwoot_id": ident}], "sin_envio": ""})
+        return confirmacion
+
+    def _no_atiende(self, conversacion: str, texto: str, cuando: str) -> ResultadoTurno:
+        registro.info("[%s] el agente está apagado: no contesto (%s)", conversacion, cuando)
+        return ResultadoTurno([], {
+            "lote": texto, "accion": "agente_apagado",
+            "nota": "Los dueños apagaron el agente: no se contestó ni se guardó nada.",
+        })
 
     # -- «borrar» ---------------------------------------------------------------
 
@@ -244,6 +293,9 @@ class AtencionF7:
                 "nota": "Llegó «borrar» antes de que a este lote le tocara: no se contestó.",
             })
 
+        if self.apagado():
+            return self._no_atiende(conversacion, texto, "antes de pensar")
+
         guardado = self.almacen.cargar(conversacion)
         numero = int(conversacion)
         if guardado:
@@ -260,6 +312,10 @@ class AtencionF7:
             # No se guarda ni se manda nada, pero queda anotado: es lo que se mira después.
             self._anotar(conversacion, resultado, {"enviados": [], "sin_envio": "error"})
             raise ErrorDeTurnoF7(resultado.error)
+
+        # ¿Lo apagaron mientras pensaba? Lo pensado no sale ni se guarda.
+        if self.apagado():
+            return self._no_atiende(conversacion, texto, "lo apagaron mientras pensaba")
 
         accion = resultado.detalle.get("accion")
         if accion == "silencio_humano":
@@ -424,6 +480,7 @@ class AtencionF7:
             "agente": "f7",
             "prompt": PROMPT_VERSION,
             "bandeja": getattr(self.canal, "bandeja_id", "") or "todas",
+            "activo": not self.apagado(),
             "planilla": self.estado_de_la_planilla,
             "fotos_y_videos": sum(1 for p in cargar_catalogo().get("assets", []) if p.get("habilitado", True)),
         }

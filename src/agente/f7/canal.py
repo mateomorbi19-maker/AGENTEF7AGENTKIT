@@ -25,7 +25,7 @@ from ..canales.adjuntos import adjuntos_de
 from ..canales.base import MensajeEntrante
 from ..canales.chatwoot import _ABRIDOR, Chatwoot, ErrorDeChatwoot
 from .derivacion import motor
-from .textos import es_comando_borrar
+from .textos import comando_de_duenos, es_comando_borrar
 
 registro = logging.getLogger("agente.f7.canal")
 
@@ -68,6 +68,7 @@ class ChatwootF7(Chatwoot):
         etiqueta_humano: str = "humano",
         bandeja_id: str | int | None = None,
         destino_id: int = motor.DESTINO_ID,
+        duenos: str | int | None = None,
     ) -> None:
         super().__init__(url=url, token=token, cuenta_id=cuenta_id, etiqueta_humano=etiqueta_humano)
         # Las bandejas que se atienden: una («1») o varias («1,4»). Vacío = todas las de la cuenta.
@@ -75,6 +76,8 @@ class ChatwootF7(Chatwoot):
         self.bandeja_id = ",".join(self.bandejas)
         # A quién se le asigna la charla en un pase: Candela (usuario 3 de Chatwoot).
         self.destino_id = destino_id
+        # Los contactos de Chatwoot que pueden apagar y prender el agente (24/12). Sin ninguno, nadie.
+        self.duenos = bandejas_de(duenos)
 
     # -- Entrada ---------------------------------------------------------------
 
@@ -82,6 +85,18 @@ class ChatwootF7(Chatwoot):
         """Si el mensaje entero es el comando «borrar». Tiene que ser texto escrito, sin adjuntos."""
         evento = mensaje.datos if isinstance(mensaje.datos, dict) else {}
         return es_comando_borrar(mensaje.texto) and not adjuntos_de(evento)
+
+    def comando_de_dueno(self, mensaje: MensajeEntrante) -> str | None:
+        """«apagar» o «activar» si lo escribió uno de los dueños, como texto y sin adjuntos. Si no, None."""
+        evento = mensaje.datos if isinstance(mensaje.datos, dict) else {}
+        if adjuntos_de(evento) or not self._es_de_un_dueno(evento):
+            return None
+        return comando_de_duenos(mensaje.texto)
+
+    def _es_de_un_dueno(self, evento: dict) -> bool:
+        quien = evento.get("sender")
+        valor = quien.get("id") if isinstance(quien, dict) else None
+        return valor is not None and not isinstance(valor, bool) and str(valor) in self.duenos
 
     def deberia_responder(self, mensaje: MensajeEntrante) -> bool:
         evento = mensaje.datos if isinstance(mensaje.datos, dict) else {}
@@ -109,6 +124,10 @@ class ChatwootF7(Chatwoot):
         # «borrar» pasa aunque esté «humano»: saca la etiqueta y reactiva al agente.
         contenido = evento.get("content")
         if isinstance(contenido, str) and es_comando_borrar(contenido.strip()) and not adjuntos_de(evento):
+            return False
+        # Los comandos de los dueños también pasan: su charla de prueba suele quedar con «humano».
+        if (isinstance(contenido, str) and comando_de_duenos(contenido.strip()) and not adjuntos_de(evento)
+                and self._es_de_un_dueno(evento)):
             return False
         return super()._la_atiende_una_persona(evento)
 

@@ -16,6 +16,9 @@ Variables propias de F7 (además de las del kit):
                            («1,4»: WhatsApp y Messenger). Sin poner: la 1 (el WhatsApp
                            de F7). Vacía: todas las de la cuenta.
     F7_MEDIA_DIR           la carpeta de fotos y videos. Sin poner: recursos/f7-media.
+    F7_DUENOS              los contactos de Chatwoot que pueden apagar y prender el agente
+                           escribiendo «apagar» o «activar», separados por coma. Sin poner:
+                           1, 2 y 3 (Mateo, Melanie y Alan por WhatsApp). Vacía: nadie.
 """
 
 from __future__ import annotations
@@ -32,6 +35,8 @@ from .produccion import AtencionF7
 
 # La bandeja del WhatsApp de F7 en la cuenta 1 de Chatwoot (la 3 es «Test Bot API»).
 BANDEJA_DE_F7 = "1"
+# Los contactos de WhatsApp de Mateo (1), Melanie (2) y Alan (3) en la cuenta 1 de Chatwoot.
+DUENOS_DE_F7 = "1,2,3"
 CARPETA_DE_MEDIA = RAIZ / "recursos" / "f7-media"
 
 
@@ -51,6 +56,11 @@ def carpeta_de_media() -> Path:
 def bandeja_configurada() -> str:
     valor = os.getenv("CHATWOOT_BANDEJA_ID")
     return BANDEJA_DE_F7 if valor is None else valor.strip()
+
+
+def duenos_configurados() -> str:
+    valor = os.getenv("F7_DUENOS")
+    return DUENOS_DE_F7 if valor is None else valor.strip()
 
 
 def almacen_de(config: Config) -> AlmacenSQL:
@@ -92,6 +102,7 @@ def crear_app_f7(
         cuenta_id=config.chatwoot_cuenta_id,
         etiqueta_humano=config.chatwoot_etiqueta_humano,
         bandeja_id=bandeja_configurada(),
+        duenos=duenos_configurados(),
     )
     atencion = AtencionF7(
         canal,

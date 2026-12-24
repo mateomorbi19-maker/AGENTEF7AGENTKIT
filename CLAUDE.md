@@ -212,6 +212,17 @@ Pedido de Mateo (conversación 10): después de la cotización con envío, «Y e
 - Pruebas: `tests/test_f7_costo_de_envio.py`. Sin probar con el modelo real.
 - **Sin definir, avisado a Mateo:** «y el envío?» después de una cotización para el taller sigue por el modelo (el precio con envío es otro). «Cuánto tarda el envío?» sigue como estaba.
 
+## «apagar» y «activar» (24/12)
+
+Pedido de Mateo: que los dueños puedan apagar y volver a prender el agente escribiéndole por WhatsApp, con una confirmación como la de «borrar».
+
+- **Qué hace.** «apagar» deja al agente sin contestar a nadie, en todas las bandejas (WhatsApp y Messenger); «activar» lo vuelve a prender. Tiene que ser el mensaje entero, escrito (no audio ni con foto). También valen «desactivar», «prender» y «apagar el agente». Con el agente apagado no se contesta ni se guarda nada, tampoco «borrar»; lo único que se atiende es «activar».
+- **Quién puede.** Solo los contactos de Chatwoot de `F7_DUENOS` (sin poner: 1, 2 y 3, que son Mateo, Melanie y Alan por WhatsApp). De cualquier otra persona, «apagar» es un mensaje común. El comando pasa aunque la charla del dueño tenga «humano», y no toca la etiqueta.
+- **Confirmaciones** (las redactó Claude; Mateo las puede cambiar, `ACK_APAGAR` y `ACK_ACTIVAR` en `textos.py`): «Agente desactivado. No voy a responder ningún mensaje hasta que me escriban activar» y «Agente activado. Ya estoy respondiendo los mensajes otra vez».
+- **Se guarda en la base** (tabla `f7_ajustes`): un reinicio o un despliegue no lo vuelve a prender. El `/salud` muestra `"activo": true` o `false`.
+- **Avisado a Mateo:** lo que los clientes escriben con el agente apagado no queda en su memoria; al reactivarlo sigue cada charla desde lo último que él sabía. Una respuesta que el agente estaba pensando cuando llegó «apagar» no sale.
+- Código: `comando_de_duenos` en `textos.py`, `comando_de_dueno` en `canal.py`, `apagado` y `ejecutar_comando` en `produccion.py`, y el enganche en `web/webhook.py`. Pruebas: `tests/test_f7_apagar_activar.py` (Chatwoot de mentira; falta verlo por WhatsApp).
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.

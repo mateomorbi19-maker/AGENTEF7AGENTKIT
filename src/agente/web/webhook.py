@@ -368,6 +368,13 @@ def crear_app(
             return False
         return f7.descartado_por_nuevos(resultado)
 
+    async def comando_f7(conversacion: str, comando: str) -> None:
+        """(F7) «apagar» o «activar» de un dueño: cambia el estado y manda la confirmación."""
+        try:
+            await asyncio.to_thread(f7.ejecutar_comando, conversacion, comando)
+        except Exception as e:
+            registro.error("[%s] no se pudo ejecutar «%s»: %s", conversacion, comando, e)
+
     def espera_algo(conversacion: str) -> bool:
         """(F7) Si esa persona escribió algo que todavía no entró en ningún turno.
 
@@ -876,6 +883,17 @@ def crear_app(
             # No es un error: es la mayoría de lo que llega. Cada respuesta
             # que manda el propio agente vuelve como un evento más.
             return JSONResponse({"estado": "ignorado"})
+
+        # (F7, 24/12) «apagar» y «activar», escritos por un dueño: prenden y apagan el agente para
+        # todos. Con el agente apagado no se contesta nada más que esos dos comandos.
+        comando_de_dueno = getattr(canal, "comando_de_dueno", None) if f7 is not None else None
+        comando = comando_de_dueno(entrante) if comando_de_dueno is not None else None
+        if comando:
+            buffer.descartar(entrante.conversacion)
+            en_segundo_plano(comando_f7(entrante.conversacion, comando))
+            return JSONResponse({"estado": comando})
+        if f7 is not None and f7.apagado():
+            return JSONResponse({"estado": "apagado"})
 
         es_borrar = getattr(canal, "es_borrar", None) if f7 is not None else None
         if es_borrar is not None and es_borrar(entrante):

@@ -95,6 +95,7 @@ class AlmacenEnMemoria(_ConPrueba):
     def __init__(self) -> None:
         self._estados: dict[str, str] = {}
         self._turnos: list[tuple[str, dict]] = []
+        self._ajustes: dict[str, str] = {}
 
     def preparar(self) -> None:
         pass
@@ -114,6 +115,12 @@ class AlmacenEnMemoria(_ConPrueba):
     def turnos(self, conversacion: str) -> list[dict]:
         return [d for c, d in self._turnos if c == str(conversacion)]
 
+    def leer_ajuste(self, clave: str) -> str | None:
+        return self._ajustes.get(str(clave))
+
+    def guardar_ajuste(self, clave: str, valor: str) -> None:
+        self._ajustes[str(clave)] = str(valor)
+
 
 _TABLAS = (
     "CREATE TABLE IF NOT EXISTS f7_conversaciones ("
@@ -121,6 +128,9 @@ _TABLAS = (
     "CREATE TABLE IF NOT EXISTS f7_turnos ("
     "conversacion TEXT NOT NULL, creado TEXT NOT NULL, detalle TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS f7_turnos_por_conversacion ON f7_turnos (conversacion, creado)",
+    # 24/12: lo que vale para todo el agente y no para una conversación (apagado o activo).
+    "CREATE TABLE IF NOT EXISTS f7_ajustes ("
+    "clave TEXT PRIMARY KEY, valor TEXT NOT NULL, actualizado TEXT NOT NULL)",
 )
 
 
@@ -193,6 +203,17 @@ class AlmacenSQL(_ConPrueba):
 
     def olvidar(self, conversacion: str) -> None:
         self._ejecutar("DELETE FROM f7_conversaciones WHERE conversacion = ?", (str(conversacion),))
+
+    def leer_ajuste(self, clave: str) -> str | None:
+        fila = self._ejecutar("SELECT valor FROM f7_ajustes WHERE clave = ?", (str(clave),), "una")
+        return fila[0] if fila else None
+
+    def guardar_ajuste(self, clave: str, valor: str) -> None:
+        self._ejecutar(
+            "INSERT INTO f7_ajustes (clave, valor, actualizado) VALUES (?, ?, ?) "
+            "ON CONFLICT (clave) DO UPDATE SET valor = excluded.valor, actualizado = excluded.actualizado",
+            (str(clave), str(valor), _ahora()),
+        )
 
     def anotar_turno(self, conversacion: str, detalle: dict) -> None:
         self._ejecutar(
