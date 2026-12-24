@@ -69,7 +69,7 @@ TRANSCRIBIR_AUDIOS=1
 ```
 
 - **`AGENTE=f7` no puede faltar.** Sin esa línea el servidor no arranca: es a propósito, para que nunca atienda a los clientes el agente genérico del kit.
-- **`CHATWOOT_BANDEJA_ID=1`** es la bandeja del WhatsApp de F7. La cuenta 1 tiene otra (la 3, «Test Bot API») y ahí el agente no contesta. Si algún día se prueba en otra cuenta, va el número de esa bandeja.
+- **`CHATWOOT_BANDEJA_ID=1`** es la bandeja del WhatsApp de F7. Para que atienda también Messenger (bandeja 4, desde el 24/12) va `CHATWOOT_BANDEJA_ID=1,4`. La cuenta 1 tiene otra (la 3, «Test Bot API») y ahí el agente no contesta. Si algún día se prueba en otra cuenta, va el número de esa bandeja.
 - **`CHATWOOT_CUENTA_ID=1` no hace que el agente conteste nada por sí solo.** Empieza a atender recién cuando Chatwoot le avisa (ver «El cambio»).
 - **`OPENAI_API_KEY` es solo para los audios.** Si no se carga, cuando un cliente manda un audio la charla pasa a Candela (queda con «humano» y asignada a ella) sin contestarle nada.
 - **`MODELO_CLAUDE` no puede faltar.** Si falta, el kit usa el modelo más caro de Claude sin avisar.

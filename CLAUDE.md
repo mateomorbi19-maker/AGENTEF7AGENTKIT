@@ -191,6 +191,27 @@ Pedido de Mateo (conversación 10, Melanie por WhatsApp): el agente preguntó «
 - Pruebas: `tests/test_f7_pregunta_del_modelo.py`. Probado solo con el modelo de mentira: falta verlo con el modelo real.
 - Sin tocar: «Creo que tuviste una confusion, repetime tu modelo de vehiculo…» (cuando no se encuentra el vehículo) sigue igual.
 
+## Messenger e Instagram (23 y 24/12)
+
+Pedido de Mateo: que el agente atienda también Messenger e Instagram. Entran por Chatwoot, como WhatsApp.
+
+- **Messenger: conectado a Chatwoot el 23/12 por Mateo.** Bandeja **4** («F7 - Fundas a Medida», página de Facebook). Chatwoot usa una app de Meta de Mateo. Mateo confirmó el 24/12 que los mensajes enviados desde Chatwoot les llegan a los clientes.
+- **El agente (24/12):** `CHATWOOT_BANDEJA_ID` acepta varias bandejas separadas por coma. Para atender WhatsApp y Messenger va `1,4` (`bandejas_de` en `canal.py`). Sin poner sigue siendo la 1. El mismo guion, precios y pase a Candela. **Falta que Mateo lo despliegue con `CHATWOOT_BANDEJA_ID=1,4`**; hasta entonces el servidor atiende solo la 1 (ver `/salud`).
+- **Convivencia con las personas:** lo que Melanie o Alan contestan directo desde Facebook entra a Chatwoot como mensaje saliente, pero el agente no lo ve ni lo tiene en su memoria. El 24/12 a las 14:30 se les puso «humano» a las 53 conversaciones de Messenger que ya existían (hasta la #80), para que el agente tome solo las nuevas. Para tomar una charla hay que ponerle «humano» en Chatwoot.
+- **Sin probar:** fotos y videos por Messenger, la confirmación de entrega en ese canal y el modelo real atendiendo ahí. Las pruebas son con Chatwoot de mentira (`tests/test_f7_produccion.py`).
+- **Nombres «John Doe»:** Chatwoot los pone cuando Facebook no le deja leer el perfil. Falta que Meta apruebe «Business Asset User Profile Access» en la app. No frena al agente.
+- **Instagram: pendiente.** Chatwoot ya tiene una app de Instagram cargada, pero crear la bandeja exige iniciar sesión con la cuenta de Instagram de F7, y Mateo no tiene esa clave. Lo tiene que hacer alguien de F7.
+
+## Costo del envío (24/12)
+
+Pedido de Mateo (conversación 10): después de la cotización con envío, «Y el envio?» pasó a Candela sin respuesta. Esa pregunta es si el envío tiene algún cargo. **Regla de Mateo (es guion): en fundas a medida y tipo tapizado el envío está incluido dentro del precio; en los demás productos va a cargo del cliente.**
+
+- Frases, armadas por Claude con las palabras de Mateo (las puede redactar de nuevo): «El envío está incluido dentro del precio» y «El envío va a cargo del cliente». Con productos de los dos grupos: «En las fundas a medida el envío está incluido dentro del precio» y «En los demás productos el envío va a cargo del cliente», cada una en su mensaje.
+- Guion: bloque de envíos. Antes mandaba a Candela toda pregunta por el costo del envío; medidas y compatibilidad siguen pasando. Copia anterior en `datos/guion-antes-del-costo-de-envio-2026-12-24.md`.
+- Código: `src/agente/f7/envio.py` y su llamada en `turno.py`. Contesta sin el modelo cuando el cliente ya eligió envío, ya tiene una cotización y el mensaje pregunta solo eso («y el envío?», «cuánto sale el envío?», «el envío es aparte?»). En los demás casos contesta el modelo con el guion.
+- Pruebas: `tests/test_f7_costo_de_envio.py`. Sin probar con el modelo real.
+- **Sin definir, avisado a Mateo:** «y el envío?» después de una cotización para el taller sigue por el modelo (el precio con envío es otro). «Cuánto tarda el envío?» sigue como estaba.
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.

@@ -331,6 +331,40 @@ def test_si_el_evento_no_dice_la_bandeja_se_atiende():
     assert canal.deberia_responder(canal.traducir(evento("hola", inbox=None))) is True
 
 
+def test_con_dos_bandejas_se_atienden_las_dos_y_ninguna_otra():
+    # 24/12: Messenger (bandeja 4) se suma al WhatsApp (bandeja 1). CHATWOOT_BANDEJA_ID=1,4.
+    for configurada in ("1,4", " 1 , 4 ", "1;4", "4 1"):
+        canal = CanalDeMentira(bandeja_id=configurada)
+        whatsapp = canal.traducir(evento("hola", id_mensaje=1, inbox={"id": 1, "name": "F7 inbox"}))
+        messenger = canal.traducir(evento("hola", id_mensaje=2, inbox={"id": 4, "name": "F7 - Fundas a Medida"}))
+        pruebas = canal.traducir(evento("hola", id_mensaje=3, inbox={"id": 3, "name": "Test Bot API"}))
+        catorce = canal.traducir(evento("hola", id_mensaje=4, inbox={"id": 14}))
+
+        assert canal.deberia_responder(whatsapp) is True
+        assert canal.deberia_responder(messenger) is True
+        assert canal.deberia_responder(pruebas) is False
+        assert canal.deberia_responder(catorce) is False, "«1,4» no es «14»"
+
+
+def test_con_dos_bandejas_la_de_la_conversacion_tambien_vale():
+    canal = CanalDeMentira(bandeja_id="1,4")
+    de_messenger = evento("hola", id_mensaje=1, inbox=None)
+    de_messenger["conversation"]["inbox_id"] = 4
+    de_pruebas = evento("hola", id_mensaje=2, inbox=None)
+    de_pruebas["conversation"]["inbox_id"] = 3
+
+    assert canal.deberia_responder(canal.traducir(de_messenger)) is True
+    assert canal.deberia_responder(canal.traducir(de_pruebas)) is False
+
+
+def test_la_etiqueta_humano_tambien_frena_al_agente_en_messenger():
+    canal = CanalDeMentira(bandeja_id="1,4")
+    con_persona = evento("hola", id_mensaje=1, inbox={"id": 4})
+    con_persona["conversation"]["labels"] = ["humano"]
+
+    assert canal.deberia_responder(canal.traducir(con_persona)) is False
+
+
 def test_sin_bandeja_configurada_se_atienden_todas():
     canal = CanalDeMentira(bandeja_id="")
     assert canal.deberia_responder(canal.traducir(evento("hola", inbox={"id": 3}))) is True
@@ -815,6 +849,25 @@ def test_un_mensaje_de_otra_bandeja_no_se_contesta():
 
     assert respuesta.json()["estado"] == "ignorado"
     assert canal.mandado() == [] and modelo.entradas == []
+
+
+def test_con_messenger_sumado_el_servidor_contesta_en_las_dos_bandejas_y_no_en_la_de_pruebas():
+    # 24/12: CHATWOOT_BANDEJA_ID=1,4. Una charla de Messenger (bandeja 4) recibe el mismo saludo y el
+    # mismo turno que una de WhatsApp; la de pruebas (bandeja 3) sigue sin contestarse.
+    canal = CanalDeMentira(bandeja_id="1,4")
+    servicio, canal, _, modelo, _ = atencion([AIMessage("En qué te puedo ayudar?")], canal=canal)
+
+    with servidor(servicio, canal) as web:
+        de_pruebas = web.post(f"/chatwoot/{TOKEN}", json=evento("hola", conversacion=18, id_mensaje=501, inbox={"id": 3}))
+        web.post(f"/chatwoot/{TOKEN}", json=evento("hola", conversacion=27, id_mensaje=502,
+                                                      inbox={"id": 4, "name": "F7 - Fundas a Medida"}))
+        esperar(lambda: len(canal.mandado()) >= 2)
+        salud = web.get("/salud").json()
+
+    assert de_pruebas.json()["estado"] == "ignorado"
+    assert canal.mandado() == [("texto", SALUDO_INICIAL), ("texto", "En qué te puedo ayudar?")]
+    assert not any("conversations/18/" in camino for _, camino, _ in canal.llamadas)
+    assert salud["bandeja"] == "1,4"
 
 
 def test_si_falla_el_modelo_la_charla_pasa_a_candela_y_el_cliente_no_ve_el_error():

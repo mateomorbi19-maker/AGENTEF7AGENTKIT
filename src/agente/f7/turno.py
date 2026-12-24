@@ -27,7 +27,7 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from . import derivacion
+from . import derivacion, envio
 from .herramientas import crear_herramientas
 from .multimedia import herramienta as multimedia
 from .local import ContextoTurno, Globo, SesionLocal
@@ -546,6 +546,16 @@ class AgenteF7:
             respuesta = "repreguntar"
         if respuesta:
             return self._responder_a_la_promo(respuesta, texto, contexto, bloques, detalle, resultado, cotizacion)
+        # 24/12 (Mateo, conversación 10): «Y el envío?» después de la cotización pregunta si el envío
+        # tiene algún cargo. Pasaba a Candela sin respuesta; lo contesta el código, sin el modelo.
+        del_envio = envio.respuesta_al_costo(texto, cotizados, contexto.modalidad_confirmada)
+        if del_envio:
+            detalle["respuesta_al_costo_de_envio"] = del_envio
+            for parte in partir_respuesta_f7(del_envio):
+                self.sesion.mandar("texto", parte)
+            self.memoria.append(("human", texto))
+            self.memoria.append(("ai", del_envio))
+            return resultado()
         # Ronda del 14/12 (B1, B2, B3), decisión de Mateo: a la pregunta de retapizar el cliente
         # preguntó la diferencia, dudó o dijo «fundas» sin decir cuáles. Va siempre el video comparativo
         # y «Cual de las dos opciones se adapta mas a lo que estas buscando?», sin el modelo.

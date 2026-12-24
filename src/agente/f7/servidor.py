@@ -12,7 +12,8 @@ fotos y videos. Si falta algo no arranca, y dice qué falta.
 Variables propias de F7 (además de las del kit):
 
     AGENTE=f7              prende este modo
-    CHATWOOT_BANDEJA_ID    la bandeja que se atiende. Sin poner: la 1 (el WhatsApp
+    CHATWOOT_BANDEJA_ID    la bandeja que se atiende, o varias separadas por coma
+                           («1,4»: WhatsApp y Messenger). Sin poner: la 1 (el WhatsApp
                            de F7). Vacía: todas las de la cuenta.
     F7_MEDIA_DIR           la carpeta de fotos y videos. Sin poner: recursos/f7-media.
 """

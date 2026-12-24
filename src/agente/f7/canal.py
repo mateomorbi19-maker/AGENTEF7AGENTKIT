@@ -2,7 +2,7 @@
 
 El kit sabe recibir, contestar texto y poner la etiqueta del traspaso. F7 además:
 
-- atiende una sola bandeja (la del WhatsApp de F7): la cuenta tiene otra, de pruebas;
+- atiende solo las bandejas de F7 (WhatsApp y, desde el 24/12, Messenger): la cuenta tiene otra, de pruebas;
 - deja pasar «borrar» aunque la charla esté con «humano»: es lo que la reactiva;
 - manda fotos y videos como adjuntos, sin pie de foto;
 - al pasar la charla a Candela la abre y se la asigna, además de la etiqueta;
@@ -38,6 +38,15 @@ _SALTO = bytes([13, 10])  # el salto de línea de un formulario HTTP
 _ESTADOS_DE_ENTREGA = {0: "sent", 1: "delivered", 2: "read", 3: "failed"}
 
 
+def bandejas_de(valor) -> tuple[str, ...]:
+    """Los números de bandeja de «1» o «1,4» (comas, punto y coma o espacios), sin repetir y en su orden."""
+    vistos: list[str] = []
+    for parte in str(valor or "").replace(";", ",").replace(" ", ",").split(","):
+        if parte and parte not in vistos:
+            vistos.append(parte)
+    return tuple(vistos)
+
+
 def _id_de(respuesta) -> int | None:
     valor = respuesta.get("id") if isinstance(respuesta, dict) else None
     return valor if isinstance(valor, int) and not isinstance(valor, bool) else None
@@ -49,7 +58,7 @@ def _limpio(valor: str) -> str:
 
 
 class ChatwootF7(Chatwoot):
-    """La bandeja de WhatsApp de F7."""
+    """Las bandejas de F7 en Chatwoot: la de WhatsApp y las que se sumen (Messenger)."""
 
     def __init__(
         self,
@@ -61,8 +70,9 @@ class ChatwootF7(Chatwoot):
         destino_id: int = motor.DESTINO_ID,
     ) -> None:
         super().__init__(url=url, token=token, cuenta_id=cuenta_id, etiqueta_humano=etiqueta_humano)
-        # La bandeja que se atiende. Vacío = todas las de la cuenta.
-        self.bandeja_id = str(bandeja_id or "").strip()
+        # Las bandejas que se atienden: una («1») o varias («1,4»). Vacío = todas las de la cuenta.
+        self.bandejas = bandejas_de(bandeja_id)
+        self.bandeja_id = ",".join(self.bandejas)
         # A quién se le asigna la charla en un pase: Candela (usuario 3 de Chatwoot).
         self.destino_id = destino_id
 
@@ -85,7 +95,7 @@ class ChatwootF7(Chatwoot):
         return valor is None or str(valor) == self.cuenta_id
 
     def _es_de_la_bandeja(self, evento: dict) -> bool:
-        if not self.bandeja_id:
+        if not self.bandejas:
             return True
         bandeja = evento.get("inbox")
         valor = bandeja.get("id") if isinstance(bandeja, dict) else None
@@ -93,7 +103,7 @@ class ChatwootF7(Chatwoot):
             conversacion = evento.get("conversation")
             valor = conversacion.get("inbox_id") if isinstance(conversacion, dict) else None
         # Igual que hoy en n8n: si el evento no dice de qué bandeja es, pasa.
-        return valor is None or str(valor) == self.bandeja_id
+        return valor is None or str(valor) in self.bandejas
 
     def _la_atiende_una_persona(self, evento: dict) -> bool:
         # «borrar» pasa aunque esté «humano»: saca la etiqueta y reactiva al agente.
@@ -165,7 +175,7 @@ class ChatwootF7(Chatwoot):
 
     def esperar_entrega(self, conversacion: str, id_mensaje, intentos: int = 10, cada: float = 1.5,
                         dormir=time.sleep) -> str:
-        """Espera a que WhatsApp confirme que un mensaje llegó al teléfono del cliente.
+        """Espera a que WhatsApp (o Messenger) confirme que un mensaje llegó al teléfono del cliente.
 
         Un video tarda varios segundos en entregarse y un texto, casi nada: si
         después de un video se manda el texto que sigue sin esperar, al cliente
