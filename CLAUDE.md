@@ -178,6 +178,19 @@ Pedido de Mateo: simular conversaciones como las que hacen los dueños (Alan, co
   - Después de la presentación de fundas, si falta la modalidad y el modelo no pregunta nada, la pregunta la agrega el código. Un vehículo, un año o un producto nuevo después de esa pregunta ya no queda en silencio. Estos dos están probados solo con el modelo de mentira.
 - **Esperan a Mateo:** si «lo confirma Candela» (logo, tiempo de envío) debe pasar la conversación; «qué me recomendás?» después de la pregunta de modalidad se entiende como envío o taller; «en efectivo qué precio tendría?» reenvía la cotización entera; el total del combo en cuotas dice «sin interés» y da más.
 
+**Prueba con Sonnet 5.5 (17/12, pedido de Mateo, tope USD 2).** Producción sigue en `claude-sonnet-5`. 11 de las 24 conversaciones y 3 repeticiones (63 mensajes, a lo sumo USD 1,70) con `MODELO_CLAUDE=claude-sonnet-5-5`, sin tocar el código: 6 bien, 3 para mejorar, 2 con errores. Transcripciones en `datos/prueba-sonnet-5-5-2026-12-17.json`. Importes iguales a los de Sonnet 5; más rápido (5 s por mensaje contra 7,6).
+- Errores: «es el GT» después de cotizar el 208 queda en silencio (2 de 2; el GT vale más). «En el punto de venta» después de mostrar los diseños no se tomó como taller, porque el modelo no había repetido la pregunta de modalidad; repitió la pregunta y la reserva pasó a Candela sin precio (1 de 2).
+- Falla del código, no del modelo: si el primer pedido fue «en cuotas», «sale lo mismo en crédito?» reenvía la cotización entera (`_pregunta_por_las_cuotas` no contempla ese caso). Sin corregir.
+
+## Pregunta por el vehículo (24/12)
+
+Pedido de Mateo (conversación 10, Melanie por WhatsApp): el agente preguntó «Qué modelo de vehículo tenés?». **La pregunta por el vehículo es siempre «Qué modelo de vehículo buscas proteger y renovar?»** (es guion). Mateo la escribió «Que modelo…»; se dejó con tilde en «Qué», como el resto de las preguntas del agente, y sin signo de apertura.
+
+- Guion: pasos 2 y 3 (y el 1 bis remite al 3). Antes decía «preguntá solo el modelo», sin frase. Copia anterior en `datos/guion-antes-de-la-pregunta-del-modelo-2026-12-24.md`.
+- Código: `PREGUNTA_MODELO` en `precios/motor.py` (reemplaza «Confirmá la marca y el modelo del vehículo.», que venía de n8n) y `pregunta_del_modelo_tal_cual` en `salida.py`, que cambia por la frase cualquier otra forma de preguntar o pedir el vehículo. No toca la pregunta del año, la de la cabina, la lista de opciones ni la del diseño de la funda («qué modelo te gusta más?»).
+- Pruebas: `tests/test_f7_pregunta_del_modelo.py`. Probado solo con el modelo de mentira: falta verlo con el modelo real.
+- Sin tocar: «Creo que tuviste una confusion, repetime tu modelo de vehiculo…» (cuando no se encuentra el vehículo) sigue igual.
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.

@@ -500,24 +500,33 @@ def test_la_pregunta_de_modalidad_reformulada_sale_con_la_frase_del_guion():
 
 
 def test_no_le_llega_al_cliente_el_aviso_de_que_el_video_ya_se_mando():
-    a, _ = agente([AIMessage("Dale"), AIMessage("El video ya quedó enviado. Qué modelo de vehículo tenés?")])
+    a, _ = agente([AIMessage("Dale"), AIMessage("El video ya quedó enviado. Qué modelo de vehículo buscas proteger y renovar?")])
     a.responder("hola")
 
     r = a.responder("fundas")
 
-    assert [g.texto for g in r.globos if g.tipo == "texto"] == ["Qué modelo de vehículo tenés?"]
-    assert a.memoria[-1] == ("ai", "Qué modelo de vehículo tenés?")
+    assert [g.texto for g in r.globos if g.tipo == "texto"] == ["Qué modelo de vehículo buscas proteger y renovar?"]
+    assert a.memoria[-1] == ("ai", "Qué modelo de vehículo buscas proteger y renovar?")
 
 
 def test_un_texto_sin_nada_que_corregir_sale_igual():
-    a, _ = agente([AIMessage("Dale"), AIMessage("Qué modelo de vehículo tenés?")])
+    a, _ = agente([AIMessage("Dale"), AIMessage("Qué modelo de vehículo buscas proteger y renovar?")])
     a.responder("hola")
 
     r = a.responder("fundas")
 
-    assert [g.texto for g in r.globos if g.tipo == "texto"] == ["Qué modelo de vehículo tenés?"]
+    assert [g.texto for g in r.globos if g.tipo == "texto"] == ["Qué modelo de vehículo buscas proteger y renovar?"]
     assert r.detalle["control"]["frases_corregidas"] is False
     assert r.detalle["memoria"]["estado"] == "sin_cambio"
+
+
+def test_la_pregunta_por_el_vehiculo_sale_con_la_frase_de_mateo():
+    # 24/12 (conversación 10): el modelo escribió «Qué modelo de vehículo tenés?».
+    a, _ = agente([AIMessage("Dale"), AIMessage("Qué modelo de vehículo tenés?")])
+    a.responder("hola")
+    r = a.responder("fundas")
+    assert [g.texto for g in r.globos if g.tipo == "texto"] == ["Qué modelo de vehículo buscas proteger y renovar?"]
+    assert a.memoria[-1] == ("ai", "Qué modelo de vehículo buscas proteger y renovar?")
 
 
 # -- Corrección del 20/11 (campaña de pruebas): la misma cotización en otro turno ------
@@ -1465,7 +1474,7 @@ def test_un_pedido_de_videos_de_todo_sigue_mandando_el_material_directo():
 
 
 def test_si_el_cliente_ya_nombro_un_producto_no_hay_aviso_de_lista():
-    a, modelo = agente([AIMessage("Qué modelo de vehículo tenés?"), AIMessage("Dale")])
+    a, modelo = agente([AIMessage("Qué modelo de vehículo buscas proteger y renovar?"), AIMessage("Dale")])
     a.responder("quiero fundas")
     r = a.responder("mostrame")
     assert r.detalle["lista_de_productos"] is None
@@ -1492,7 +1501,7 @@ PREGUNTA_PASO_1BIS = "Quisieras cambiar tu tapizado o protegerlo con unas fundas
 # Lo que escribió el agente después de que el cliente contestara «Por encima».
 PREGUNTA_1BIS_REFORMULADA = ("Para poder avanzar con tu Hilux necesito que me confirmes si querés cambiar el tapizado "
                              "original o colocar unas fundas que se coloquen por encima")
-PIDE_MODELO = "Qué modelo de vehículo tenés?"
+PIDE_MODELO = "Qué modelo de vehículo buscas proteger y renovar?"
 VIDEO_TIPO_TAPIZADO = [{"producto": "tipo tapizado", "contenido": "presentacion"}]
 
 

@@ -68,6 +68,7 @@ from .salida import (
     corregir_frases,
     corregir_lo_del_modelo,
     frases_tal_cual,
+    pregunta_del_modelo_tal_cual,
     pregunta_de_productos_tal_cual,
     reparar_memoria_comercial,
     sin_pregunta_de_retapizar,
@@ -657,6 +658,8 @@ class AgenteF7:
 
         def corregir(escrito: str) -> str:
             escrito = sin_negar_fotos(frases_tal_cual(corregir_frases(escrito), literales), catalogo)
+            # 24/12 (Mateo): la pregunta por el vehículo sale siempre con su frase.
+            escrito = pregunta_del_modelo_tal_cual(escrito)
             if not cotizo:
                 escrito = sin_afirmar_disponibilidad(escrito)
             if not contexto.comparacion_permitida:

@@ -282,7 +282,7 @@ def test_parcial_devuelve_el_motivo_del_que_falta():
     (pedido([{"producto": "fundas", "modelo": "Clia"}]), "caba", "no_disponible", CONFUSION),
     (pedido([{"producto": "otros", "modelo": "techo"}]), "envio", "no_disponible",
      "Este servicio se realiza de forma presencial en CABA y no está disponible para envío."),
-    (pedido([{"producto": "fundas"}]), "caba", "requiere_aclaracion", "Confirmá la marca y el modelo del vehículo."),
+    (pedido([{"producto": "fundas"}]), "caba", "requiere_aclaracion", "Qué modelo de vehículo buscas proteger y renovar?"),
 ])
 def test_sin_cotizacion_no_manda_nada(p, modalidad, estado, continuacion):
     r, ctx, _ = correr(p, modalidad=modalidad)
@@ -548,7 +548,7 @@ def test_solo_sigue_redirecciones_de_google():
 def test_sin_modelo_ni_modalidad_pregunta_primero_el_modelo():
     r, ctx, lector = correr(pedido([{"producto": "fundas"}]), modalidad="sin_confirmar")
     assert r["estado"] == "requiere_aclaracion"
-    assert r["continuacion_obligatoria"] == "Confirmá la marca y el modelo del vehículo."
+    assert r["continuacion_obligatoria"] == "Qué modelo de vehículo buscas proteger y renovar?"
     assert ctx.sesion.salientes == [] and lector.pedidas == []
 
 
@@ -585,7 +585,7 @@ def test_tapiceria_no_arrastra_un_envio_elegido_antes():
 def test_tapiceria_sin_modelo_pide_el_modelo_y_no_la_modalidad():
     r, ctx, _ = correr(pedido([{"producto": "tapiceria"}]), modalidad="sin_confirmar")
     assert r["estado"] == "requiere_aclaracion"
-    assert r["continuacion_obligatoria"] == "Confirmá la marca y el modelo del vehículo."
+    assert r["continuacion_obligatoria"] == "Qué modelo de vehículo buscas proteger y renovar?"
     assert ctx.sesion.salientes == []
 
 

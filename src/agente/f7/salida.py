@@ -89,7 +89,7 @@ import json
 import re
 import unicodedata
 
-from .precios.herramienta import PREGUNTA_MODALIDAD
+from .precios.herramienta import PREGUNTA_MODALIDAD, PREGUNTA_MODELO
 
 MOTIVO_DERIVACION_CONTROL = "revision_especial"
 
@@ -1068,6 +1068,55 @@ def sin_pregunta_de_retapizar(texto, pregunta):
     return _sin_oraciones(texto, sobra)
 
 
+# 24/12, pedido de Mateo (conversación 10): el modelo preguntó «Qué modelo de vehículo tenés?». La
+# pregunta por el vehículo es siempre `PREGUNTA_MODELO`, la escriba como la escriba el modelo.
+_M_VEHICULO = r"(?:vehiculo|auto|camioneta|coche)"
+_RE_PREGUNTA_EL_VEHICULO = re.compile(
+    r"\b(?:que|cual) (?:es |seria )?(?:el |la |tu )?(?:marca y )?(?P<a>modelo|" + _M_VEHICULO + r")\b", _A)
+_RE_PIDE_EL_VEHICULO = re.compile(
+    r"\b(?:decime|decinos|me decis|me podes decir|me podrias decir|pasame|me pasas|contame|me contas|indicame|"
+    r"me indicas|confirmame|me confirmas|me confirmes|confirma|necesito saber|necesitaria saber|necesito que me digas)"
+    r"(?: [a-z0-9]+){0,5}? (?P<b>modelo|" + _M_VEHICULO + r")\b", _A)
+# No es la pregunta por el vehículo: la del año, la de la cabina o la lista de opciones.
+_RE_OTRO_DATO_DEL_VEHICULO = re.compile(
+    r"\b(?:ano|anio|cabina|cabinas|opcion|opciones|version|versiones|plazas|filas|corresponde)\b", _A)
+# «Modelo» también es el diseño de la funda («qué modelo te gusta más?», «modelo de funda»).
+_RE_MODELO_ES_DISENO = re.compile(
+    r"\bmodelos? de (?:fundas?|alfombras?|cubrevolantes?|disenos?|tapizados?)\b"
+    r"|\b(?:disenos?|color|colores|gusta|gustaria|gusto|preferis|elegis|elegir|baston|vip|hexagonal|ultra|diamante)\b", _A)
+_RE_NOMBRA_UN_VEHICULO = re.compile(r"\b(?:" + _M_VEHICULO + r"|marca)\b", _A)
+
+
+def _pregunta_el_vehiculo(oracion: str) -> bool:
+    llano = _plano(oracion)
+    pregunta = _RE_PREGUNTA_EL_VEHICULO.search(llano) if "?" in oracion else None
+    pedido = None if pregunta else _RE_PIDE_EL_VEHICULO.search(llano)
+    if not (pregunta or pedido) or _RE_OTRO_DATO_DEL_VEHICULO.search(llano):
+        return False
+    palabra = pregunta.group("a") if pregunta else pedido.group("b")
+    if palabra == "modelo" and not _RE_NOMBRA_UN_VEHICULO.search(llano) and _RE_MODELO_ES_DISENO.search(llano):
+        return False
+    return True
+
+
+def pregunta_del_modelo_tal_cual(texto: str) -> str:
+    """Deja la pregunta por el vehículo como la dictó Mateo, una sola vez.
+
+    Cambia la oración entera que pregunta o pide el modelo del vehículo. No toca la pregunta del
+    año, la de la cabina, una lista de opciones ni la pregunta por el diseño de la funda.
+    """
+    if not isinstance(texto, str) or not texto:
+        return texto
+
+    def elegir(piezas):
+        fuera = [i for i, pieza in enumerate(piezas) if _pregunta_el_vehiculo(pieza)]
+        if not fuera or (len(fuera) == 1 and piezas[fuera[0]].strip() == PREGUNTA_MODELO):
+            return None
+        return fuera, PREGUNTA_MODELO
+
+    return _reemplazar_oraciones(texto, elegir)
+
+
 def una_sola_pregunta(texto: str) -> str:
     """Saca las preguntas que el modelo agrega después de la pregunta de envío o taller."""
     def sobra(oracion, i, todas) -> bool:
@@ -1179,6 +1228,8 @@ def _repite_continuacion(parrafo: str, continuacion: str) -> bool:
             return True  # casi las mismas palabras
         if _RE_PIDE_DATO.search(_sin_marcas(oracion).lower()) and len(propias & raices[0]) >= 2:
             return True  # pide el mismo dato de otra forma
+        if continuacion.strip() == PREGUNTA_MODELO and _pregunta_el_vehiculo(oracion):
+            return True  # pregunta el vehículo con otras palabras (24/12)
     return False
 
 

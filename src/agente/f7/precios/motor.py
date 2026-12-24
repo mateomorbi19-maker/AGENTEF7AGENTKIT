@@ -715,6 +715,9 @@ _MOTIVOS_DE_LISTA = ("No encontré una coincidencia exacta.", "Encontré más de
 # Prueba del 21/11 (R26): antes era «Confirmá el año del vehículo para esta variante publicada.
 # Opción publicada: …».
 PREGUNTA_ANIO = "De qué año es tu vehículo?"
+# 24/12, pedido de Mateo: la pregunta por el vehículo es siempre esta (el modelo escribió «Qué
+# modelo de vehículo tenés?» en la conversación 10). Está también en el guion, pasos 2 y 3.
+PREGUNTA_MODELO = "Qué modelo de vehículo buscas proteger y renovar?"
 # Prueba del 21/11 (R06): «Unidad» es el nombre interno de la configuración de lo que no es un
 # asiento. Si el modelo la copia de una cotización anterior, no dice nada.
 # Lo que hace de una alfombra otra cosa que la de habitáculo común.
@@ -778,7 +781,7 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
                 "motivo": "Este servicio se realiza de forma presencial en CABA y no está disponible para envío."}
     if consulta["producto"] != "cubrevolante" and not consulta.get("modelo"):
         return aclarar("Confirmá el nombre del producto o servicio que querés consultar." if consulta["producto"] == "otros"
-                       else "Confirmá la marca y el modelo del vehículo.")
+                       else PREGUNTA_MODELO)
     if consulta["producto"] == "espuma" and configuracion(consulta.get("configuracion")) not in ("asiento", "respaldo"):
         return aclarar("Confirmá si necesitás espuma de asiento o de respaldo.",
                        [{"configuracion": "asiento"}, {"configuracion": "respaldo"}])

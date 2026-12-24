@@ -39,7 +39,7 @@ from typing import Callable
 from ..local import ContextoTurno
 from . import planilla, promo
 from .descripcion import DESCRIPCION_BUSCAR_PRECIO, DESCRIPCION_PEDIDO_BUSCAR_PRECIO
-from .motor import (_rx, clave_opcion, cotizar, es_entero_seguro, js_trim, normal, normalizar_entrada,
+from .motor import (PREGUNTA_MODELO, _rx, clave_opcion, cotizar, es_entero_seguro, js_trim, normal, normalizar_entrada,
                     solo_taller, trabajo_sin_butacas)
 from .salida_agente import derivar_en_vez_de_repetir, opciones_ofrecidas, resumir_para_agente
 from .vehiculos import cabina_dicha, cabinas_nombradas
@@ -83,8 +83,7 @@ def _validar_contexto(raw: dict) -> dict:
                                      "solicitud_id": sid}}
 
 
-# El texto del motor de n8n para cuando falta el vehículo.
-PREGUNTA_MODELO = "Confirmá la marca y el modelo del vehículo."
+# La pregunta para cuando falta el vehículo: `PREGUNTA_MODELO`, del motor (frase de Mateo, 24/12).
 
 
 def _falta_modelo(pedido) -> bool:

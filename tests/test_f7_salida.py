@@ -300,7 +300,7 @@ NOTA_SURAN = (
     '"configuracion":"5 plazas","cantidad":1,"estado":"cotizado"}],"metodo_pago":"transferencia"}'
 )
 INCLUIDA = "La colocación en nuestro taller de CABA está incluida."
-PIDE_MODELO = "Confirmá la marca y el modelo del vehículo."
+PIDE_MODELO = "Qué modelo de vehículo buscas proteger y renovar?"
 EFECTIVO = "El efectivo es solo para el taller de CABA. ¿Preferís venir al taller o mantener el envío?"
 
 
@@ -432,7 +432,7 @@ def test_la_frase_de_la_lista_cerrada_sale_aunque_la_pregunta_no_se_reconozca():
 @pytest.mark.parametrize(
     "continuacion, repetido",
     [
-        (PIDE_MODELO, "Confirmá la marca y el modelo del vehículo."),                       # copiada
+        (PIDE_MODELO, "Qué modelo de vehículo buscas proteger y renovar?"),                       # copiada
         (EFECTIVO, "El efectivo es solo para el taller de CABA."),                          # una de sus oraciones
         (OPCIONES_SURAN, "SURAN 2017-2019 o SURAN 2009."),                                  # un tramo
         # Copiada adentro de otra frase.
