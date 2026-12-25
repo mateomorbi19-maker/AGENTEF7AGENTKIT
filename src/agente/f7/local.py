@@ -142,6 +142,9 @@ class ContextoTurno:
     # Re-prueba del 15/12 (B2): las consultas de precio que ya hizo este turno (ver precios/herramienta.py).
     precios_del_turno: set = field(default_factory=set)
     precios_anteriores: list = field(default_factory=list)
+    # 25/12 (Mateo): «Quiero información ¿Puedo chatear con alguien?» no es pedir una persona. Si el
+    # modelo igual pide el pase por «persona», no se hace.
+    no_pidio_persona: bool = False
 
     @property
     def account_id(self) -> int:

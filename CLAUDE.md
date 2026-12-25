@@ -223,6 +223,17 @@ Pedido de Mateo: que los dueños puedan apagar y volver a prender el agente escr
 - **Avisado a Mateo:** lo que los clientes escriben con el agente apagado no queda en su memoria; al reactivarlo sigue cada charla desde lo último que él sabía. Una respuesta que el agente estaba pensando cuando llegó «apagar» no sale.
 - Código: `comando_de_duenos` en `textos.py`, `comando_de_dueno` en `canal.py`, `apagado` y `ejecutar_comando` en `produccion.py`, y el enganche en `web/webhook.py`. Pruebas: `tests/test_f7_apagar_activar.py` (Chatwoot de mentira; falta verlo por WhatsApp).
 
+## «Quiero información ¿Puedo chatear con alguien?» (25/12)
+
+Pedido de Mateo: muchos clientes entran con «Hola! 👋 Quiero información ¿Puedo chatear con alguien?» (el mensaje que traen escrito los anuncios) y el agente los pasaba a Candela. La causa era la palabra «alguien», que marcaba el turno como pedido de persona. **Regla de Mateo (es guion): ese mensaje no pide una persona, pide información. El agente saluda como siempre y hace la pregunta del paso 1.**
+
+- **Cuándo vale:** «puedo/podría chatear/hablar con alguien» junto a «información» o «info», o esa frase sola como primer mensaje de la charla (`pide_informacion` en `prompt.py`).
+- **Sin nada más en el mensaje y sin producto nombrado:** contesta el código, sin el modelo: el saludo (si es el primer mensaje) y «Te gustaría recibir información de algun articulo en especial o quisieras conocer cuales son nuestros productos?». Si esa pregunta ya se había hecho, la lista de productos (`turno.py`).
+- **Si el mensaje trae algo más** (un producto, una pregunta): contesta el modelo, sin la fase «candela» y con el aviso «PIDE INFORMACIÓN». Si igual pide el pase por «persona», no se hace (`SIN_PASE` en `herramientas.py`). Los demás motivos de pase siguen andando.
+- **Sigue pasando a Candela:** «quiero hablar con una persona», «me pasás con un asesor», la frase junto a un reclamo, un pago o un turno, y «puedo hablar con alguien?» en medio de la charla sin la palabra «información». Esto último lo decidió Claude; avisado a Mateo.
+- Guion: una oración en el punto 1 de «DECIDÍ EN ESTE ORDEN». Copia anterior en `datos/guion-antes-de-quiero-informacion-2026-12-25.md`.
+- Pruebas: `tests/test_f7_quiero_informacion.py`. Probado solo con el modelo de mentira: falta verlo con el modelo real y por WhatsApp.
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.

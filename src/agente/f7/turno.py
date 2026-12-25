@@ -60,6 +60,8 @@ from .prompt import (
     nombra_tapizado,
     nombra_tipo_tapizado,
     pedido_de_material,
+    pide_informacion,
+    sin_chatear_con_alguien,
     vuelve_a_las_fundas_a_medida,
 )
 from .salida import (
@@ -480,17 +482,22 @@ class AgenteF7:
         lista = del_paso_1[1] if len(del_paso_1) > 1 else None
         ya_preguntada = bool(pregunta_1) and any(_plano(pregunta_1) in d for d in dicho)
         ya_enviada = bool(lista) and any(_plano(lista) in d for d in dicho)
+        # 25/12 (Mateo): «Hola! 👋 Quiero información ¿Puedo chatear con alguien?» es el mensaje con que
+        # llegan desde los anuncios. No pide una persona: quiere información.
+        informacion = pide_informacion(texto, primer_mensaje=not humanos_previos)
+        estado["pide_informacion"] = detalle["pide_informacion"] = informacion
+        pedido_actual = sin_chatear_con_alguien(texto) if informacion else texto
         de_la_lista = None
         if lista and not nombra_producto(del_cliente):
             respondiendo = bool(pregunta_1) and bool(dicho) and _plano(pregunta_1) in dicho[-1]
             if ya_enviada:
                 de_la_lista = "ya_enviada"
-            elif pide_ver_productos(texto, respondiendo_la_pregunta=respondiendo):
+            elif pide_ver_productos(pedido_actual, respondiendo_la_pregunta=respondiendo):
                 de_la_lista = "listar"
             elif ya_preguntada:
                 de_la_lista = "ya_preguntada"
         if (de_la_lista is None and pregunta_1 and not ya_preguntada and not nombra_producto(del_cliente)
-                and clasificar_fase(texto) == "cotizacion"):
+                and clasificar_fase(pedido_actual) == "cotizacion"):
             # Pide precio sin haber nombrado ningún producto: toca la pregunta del paso 1.
             de_la_lista = "preguntar"
         estado["lista_de_productos"] = detalle["lista_de_productos"] = de_la_lista
@@ -524,6 +531,7 @@ class AgenteF7:
             fundas_tipo_tapizado=fundas_tt,
             acepta_modalidad_del_modelo=responde_modalidad,
             modalidad_que_debe_coincidir=modalidad_libre,
+            no_pidio_persona=bool(informacion),
             # Pidió el video de «tipo tapizado» y recibió la pregunta del paso 1 bis: sale ese.
             producto_pendiente=(
                 "tipo tapizado"
@@ -556,6 +564,18 @@ class AgenteF7:
             self.memoria.append(("human", texto))
             self.memoria.append(("ai", del_envio))
             return resultado()
+        # 25/12 (Mateo): «Hola! 👋 Quiero información ¿Puedo chatear con alguien?» pasaba a Candela. Si
+        # el mensaje no trae nada más y todavía no nombró un producto, va la pregunta del paso 1 (el
+        # saludo ya salió arriba), sin el modelo. Si esa pregunta ya se hizo, la lista de productos.
+        if informacion == "sola" and not nombra_producto(del_cliente):
+            del_paso = pregunta_1 if pregunta_1 and not ya_preguntada else lista if lista and not ya_enviada else None
+            if del_paso:
+                detalle["respuesta_al_pedido_de_informacion"] = del_paso
+                for parte in partir_respuesta_f7(del_paso):
+                    self.sesion.mandar("texto", parte)
+                self.memoria.append(("human", texto))
+                self.memoria.append(("ai", del_paso))
+                return resultado()
         # Ronda del 14/12 (B1, B2, B3), decisión de Mateo: a la pregunta de retapizar el cliente
         # preguntó la diferencia, dudó o dijo «fundas» sin decir cuáles. Va siempre el video comparativo
         # y «Cual de las dos opciones se adapta mas a lo que estas buscando?», sin el modelo.

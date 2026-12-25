@@ -455,10 +455,62 @@ def _js_trim(s: str) -> str:
     return s[inicio:fin]
 
 
-def clasificar_fase(texto: object) -> str:
-    """La fase orientativa del lote: candela, cotizacion, objeciones, multimedia, inicio o seguimiento."""
+# ---------------------------------------------------------------------------
+# 25/12 (pedido de Mateo): «Hola! 👋 Quiero información ¿Puedo chatear con alguien?» es el mensaje
+# con que entran muchos clientes (viene escrito en los anuncios). Por «alguien» se leía como pedido
+# de persona y la charla pasaba a Candela. No piden una persona: quieren información. El agente
+# saluda como siempre y sigue con la pregunta del paso 1.
+# ---------------------------------------------------------------------------
+AVISO_PIDE_INFORMACION = "PIDE INFORMACIÓN"
+_RX_CHATEAR_CON_ALGUIEN = re.compile(
+    r"\b(?:puedo|podria|podemos|se puede|es posible)\s+(?:chatear|chatiar|hablar|conversar)\s+con\s+alguien\b",
+    _A,
+)
+_RX_QUIERE_INFORMACION = re.compile(r"\b(?:info|informacion)\b", _A)
+# Lo que puede acompañar a esa frase sin ser otro pedido: el saludo y «quiero (más) información».
+_RX_SALUDO_O_INFORMACION = re.compile(
+    r"\b(?:hola+|buenas|buen(?:os)? dias?|tardes|noches|que tal|como (?:estas|estan|va|andan|andas)"
+    r"|quiero|quisiera|necesito|me gustaria|busco|deseo|recibir|tener|obtener|saber|mas|info|informacion"
+    r"|por favor|porfa|gracias)\b",
+    _A,
+)
+
+
+def pide_informacion(texto: object, primer_mensaje: bool = False) -> str | None:
+    """¿«¿Puedo chatear con alguien?» viene como pedido de información y no de una persona?
+
+    Vale si el mensaje además dice que quiere información, o si es el primer mensaje de la charla.
+    Devuelve "sola" (el mensaje no trae nada más que el saludo y ese pedido), "con_mas" (trae otra
+    cosa: un producto, una pregunta) o None. Si el resto del mensaje sí es para Candela (un reclamo,
+    un pago, un turno, «con una persona»), devuelve None: sigue pasando.
+    """
+    t = _sin_tildes(texto)
+    if not _RX_CHATEAR_CON_ALGUIEN.search(t):
+        return None
+    resto = _RX_CHATEAR_CON_ALGUIEN.sub(" ", t)
+    if not (primer_mensaje or _RX_QUIERE_INFORMACION.search(resto)):
+        return None
+    if clasificar_fase(resto) == "candela":
+        return None
+    suelto = re.sub(r"[^a-z0-9]+", " ", _RX_SALUDO_O_INFORMACION.sub(" ", resto)).strip()
+    return "con_mas" if suelto else "sola"
+
+
+def sin_chatear_con_alguien(texto: object) -> str:
+    """El lote sin «¿Puedo chatear con alguien?», para leer qué más pide."""
+    return _RX_CHATEAR_CON_ALGUIEN.sub(" ", _sin_tildes(texto))
+
+
+def clasificar_fase(texto: object, sin_chatear_con_alguien: bool = False) -> str:
+    """La fase orientativa del lote: candela, cotizacion, objeciones, multimedia, inicio o seguimiento.
+
+    `sin_chatear_con_alguien`: el lote trae «¿Puedo chatear con alguien?» como pedido de información
+    (ver `pide_informacion`); esa frase no cuenta para la fase.
+    """
     t = "" if texto is None else (texto if isinstance(texto, str) else str(texto))
     t = _DIACRITICOS.sub("", unicodedata.normalize("NFD", t)).lower()
+    if sin_chatear_con_alguien:
+        t = _RX_CHATEAR_CON_ALGUIEN.sub(" ", t)
     if _F_CANDELA.search(t):
         return "candela"
     if _F_MEDIO.search(t) and _F_PREGUNTA_PRECIO.search(t):
@@ -648,7 +700,9 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
     Devuelve prompt_version, fase_detectada, bloques_usados y prompt_ensamblado.
     """
     metadatos = {} if metadatos is None else metadatos
-    fase = clasificar_fase(entrada.get("texto"))
+    # 25/12 (Mateo): «Quiero información ¿Puedo chatear con alguien?» no es pedir una persona.
+    informacion = entrada.get("pide_informacion") in ("sola", "con_mas")
+    fase = clasificar_fase(entrada.get("texto"), sin_chatear_con_alguien=informacion)
     usados = FASE_A_BLOQUES[fase]
     fecha = fecha_actual if _fecha_valida(fecha_actual) else "fecha no disponible"
     modalidad = entrada.get("modalidad_confirmada")
@@ -686,6 +740,13 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
         accion_final = "Precio pendiente + modelo/modalidad conocidos: buscar_precio AHORA, omitiendo anio si falta."
     else:
         accion_final = "Conservá lo respondido y no agregues requisitos; la última pregunta del bot no obliga al cliente."
+    if informacion:
+        contexto += (
+            f"\n- {AVISO_PIDE_INFORMACION}: «¿Puedo chatear con alguien?» junto a un pedido de información es el "
+            "mensaje con que llegan desde los anuncios. El cliente quiere información, no pidió una persona: no "
+            "invoques derivar_humano por esa frase. Seguí el recorrido con lo que pidió; si todavía no nombró "
+            "ningún producto, va la pregunta del paso 1."
+        )
     # Corrección del 20/11: el paso 1 bis pendiente va antes que cualquier otra acción.
     frases = frases_paso_1bis(bloques) if entrada.get("pregunta_tapizado_pendiente") is True else []
     if frases and ya_eligio_tapiceria(entrada.get("texto")):
