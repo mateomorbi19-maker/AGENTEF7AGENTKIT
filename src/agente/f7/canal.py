@@ -2,7 +2,8 @@
 
 El kit sabe recibir, contestar texto y poner la etiqueta del traspaso. F7 además:
 
-- atiende solo las bandejas de F7 (WhatsApp y, desde el 24/12, Messenger): la cuenta tiene otra, de pruebas;
+- atiende solo las bandejas de F7 (WhatsApp y, cuando un dueño manda «activar», Messenger): la cuenta
+  tiene otra, de pruebas;
 - deja pasar «borrar» aunque la charla esté con «humano»: es lo que la reactiva;
 - manda fotos y videos como adjuntos, sin pie de foto;
 - al pasar la charla a Candela la abre y se la asigna, además de la etiqueta;
@@ -69,15 +70,23 @@ class ChatwootF7(Chatwoot):
         bandeja_id: str | int | None = None,
         destino_id: int = motor.DESTINO_ID,
         duenos: str | int | None = None,
+        al_activar: str | int | None = None,
     ) -> None:
         super().__init__(url=url, token=token, cuenta_id=cuenta_id, etiqueta_humano=etiqueta_humano)
-        # Las bandejas que se atienden: una («1») o varias («1,4»). Vacío = todas las de la cuenta.
-        self.bandejas = bandejas_de(bandeja_id)
-        self.bandeja_id = ",".join(self.bandejas)
+        # Las bandejas que se atienden siempre: una («1») o varias («1,4»). Vacío = todas las de la cuenta.
+        self._siempre = bandejas_de(bandeja_id)
+        # Las que esperan a que un dueño mande «activar» (30/12: Messenger). Si ya se atienden todas, ninguna.
+        self.al_activar = tuple(b for b in bandejas_de(al_activar) if b not in self._siempre) if self._siempre else ()
+        self.sumar(())
         # A quién se le asigna la charla en un pase: Candela (usuario 3 de Chatwoot).
         self.destino_id = destino_id
         # Los contactos de Chatwoot que pueden apagar y prender el agente (24/12). Sin ninguno, nadie.
         self.duenos = bandejas_de(duenos)
+
+    def sumar(self, bandejas) -> None:
+        """Atiende las de siempre y, de las que esperan a «activar», estas."""
+        self.bandejas = self._siempre + tuple(b for b in self.al_activar if b in bandejas)
+        self.bandeja_id = ",".join(self.bandejas)
 
     # -- Entrada ---------------------------------------------------------------
 

@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .canal import bandejas_de
 from .estado import desempaquetar, empaquetar
 from .local import Globo, SesionLocal
 from .multimedia.seleccion import cargar_catalogo
@@ -186,17 +187,24 @@ class AtencionF7:
     # Pedido de Mateo del 24/12: los dueños apagan y prenden el agente escribiéndole por WhatsApp.
     # Vale para todas las conversaciones y todas las bandejas, y se guarda en la base: un
     # reinicio o un despliegue no lo vuelve a prender.
+    # 30/12: los dueños lo prueban por WhatsApp y «activar» suma Messenger. En la base queda
+    # «apagado», «activo» (las bandejas de siempre) o «activo:4» (y además esa).
 
     def apagado(self) -> bool:
         """Si el agente está apagado por los dueños. Si la base no contesta, sigue atendiendo."""
         if self._apagado is None:
             leer = getattr(self.almacen, "leer_ajuste", None)
             try:
-                self._apagado = bool(leer) and leer(AJUSTE_AGENTE) == "apagado"
+                guardado = leer(AJUSTE_AGENTE) if leer else None
             except Exception as e:
                 registro.error("No se pudo leer si el agente está apagado (%s): sigue atendiendo", e)
                 return False
+            self._tomar(guardado or "activo")
         return self._apagado
+
+    def _tomar(self, guardado: str) -> None:
+        self._apagado = guardado == "apagado"
+        self.canal.sumar(bandejas_de(guardado.partition(":")[2]))
 
     def ejecutar_comando(self, conversacion: str, comando: str) -> str:
         """«apagar» o «activar», escrito por un dueño: cambia el estado, lo guarda y confirma.
@@ -206,10 +214,12 @@ class AtencionF7:
         """
         conversacion = str(conversacion)
         apagar = comando == "apagar"
-        self.almacen.guardar_ajuste(AJUSTE_AGENTE, "apagado" if apagar else "activo")
-        self._apagado = apagar
+        suman = ",".join(self.canal.al_activar)
+        guardado = "apagado" if apagar else f"activo:{suman}" if suman else "activo"
+        self.almacen.guardar_ajuste(AJUSTE_AGENTE, guardado)
+        self._tomar(guardado)
         registro.warning("[%s] un dueño mandó «%s»: el agente queda %s", conversacion, comando,
-                         "APAGADO" if apagar else "activo")
+                         "APAGADO" if apagar else f"activo (bandejas: {self.canal.bandeja_id or 'todas'})")
         confirmacion = ACK_APAGAR if apagar else ACK_ACTIVAR
         ident = self.canal.enviar_texto(conversacion, confirmacion)
         self._anotar(conversacion, ResultadoTurno([], {"lote": comando, "accion": comando}),
@@ -476,11 +486,13 @@ class AtencionF7:
         """Lo que el /salud dice de F7: sirve para ver, desde afuera, qué quedó desplegado."""
         from .prompt import PROMPT_VERSION
 
+        activo = not self.apagado()  # primero: al leerlo se sabe qué bandejas se atienden
         return {
             "agente": "f7",
             "prompt": PROMPT_VERSION,
             "bandeja": getattr(self.canal, "bandeja_id", "") or "todas",
-            "activo": not self.apagado(),
+            "se_suman_al_activar": ",".join(getattr(self.canal, "al_activar", ())) or "ninguna",
+            "activo": activo,
             "planilla": self.estado_de_la_planilla,
             "fotos_y_videos": sum(1 for p in cargar_catalogo().get("assets", []) if p.get("habilitado", True)),
         }

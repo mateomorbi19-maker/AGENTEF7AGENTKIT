@@ -10,10 +10,10 @@ from langchain_core.messages import AIMessage
 
 from agente.f7.estado import AlmacenEnMemoria, AlmacenSQL
 from agente.f7.produccion import AtencionF7
-from agente.f7.servidor import DUENOS_DE_F7, duenos_configurados
+from agente.f7.servidor import BANDEJAS_AL_ACTIVAR, DUENOS_DE_F7, bandejas_al_activar, crear_app_f7, duenos_configurados
 from agente.f7.textos import ACK_ACTIVAR, ACK_APAGAR, ACK_BORRAR, SALUDO_INICIAL, comando_de_duenos
 from test_chatwoot import TOKEN, esperar, evento
-from test_f7_produccion import CanalDeMentira, atencion, servidor
+from test_f7_produccion import CanalDeMentira, atencion, config_de_prueba, servidor
 from test_f7_turno import ModeloFalso, leer_hojas_falso
 
 ALAN = {"id": 3, "name": "Alan"}
@@ -222,3 +222,158 @@ def test_si_lo_apagan_mientras_piensa_la_respuesta_no_sale():
     assert r.detalle["accion"] == "agente_apagado" and almacen.cargar("27") is None
     # Lo único que salió es la confirmación del comando; la respuesta pensada, no.
     assert canal.mandado() == [] and ("texto", "En qué te puedo ayudar?") not in canal.mandado()
+
+
+# --- «activar» suma Messenger (30/12) ------------------------------------------------------------
+#
+# Mateo: los dueños lo prueban por WhatsApp con Messenger apagado y, cuando les parece bien, mandan
+# «activar» y empieza a atender también ahí. La bandeja 1 es WhatsApp; la 4, Messenger; la 3, de pruebas.
+
+MESSENGER = {"id": 4}
+
+
+def en_prueba(respuestas=(), guardado="activo"):
+    """El agente como quedó el 30/12: prendido y atendiendo solo WhatsApp."""
+    servicio, canal, almacen, modelo, _ = atencion(list(respuestas), canal=canal_con_duenos(al_activar="4"))
+    almacen.guardar_ajuste("agente", guardado)
+    return servicio, canal, almacen, modelo
+
+
+def test_mientras_lo_prueban_contesta_por_whatsapp_y_no_por_messenger():
+    servicio, canal, _, modelo = en_prueba([AIMessage("En qué te puedo ayudar?")])
+
+    with servidor(servicio, canal) as web:
+        assert mandar(web, "hola, precio", conversacion=500, quien=CLIENTE, inbox=MESSENGER) == "ignorado"
+        assert mandar(web, "hola") == "recibido"
+        assert esperar(lambda: len(canal.mandado()) == 2)
+        salud = web.get("/salud").json()
+
+    assert (salud["activo"], salud["bandeja"], salud["se_suman_al_activar"]) == (True, "1", "4")
+    assert canal.mandado("500") == [] and len(modelo.entradas) == 1
+
+
+def test_activar_suma_messenger():
+    servicio, canal, _, _ = en_prueba([AIMessage("En qué te puedo ayudar?")])
+
+    with servidor(servicio, canal) as web:
+        assert mandar(web, "activar") == "activar"
+        assert esperar(lambda: canal.mandado() == [("texto", ACK_ACTIVAR)])
+        salud = web.get("/salud").json()
+        assert (salud["activo"], salud["bandeja"]) == (True, "1,4")
+        assert mandar(web, "hola", conversacion=500, quien=CLIENTE, inbox=MESSENGER) == "recibido"
+        assert esperar(lambda: len(canal.mandado("500")) == 2)
+        assert mandar(web, "hola", conversacion=501, quien=CLIENTE, inbox={"id": 3}) == "ignorado"
+
+    assert canal.mandado("500") == [("texto", SALUDO_INICIAL), ("texto", "En qué te puedo ayudar?")]
+
+
+def test_apagar_corta_las_dos_y_activar_las_vuelve_a_prender():
+    servicio, canal, _, modelo = en_prueba()
+
+    with servidor(servicio, canal) as web:
+        for comando, confirmacion, activo, bandeja in (("activar", ACK_ACTIVAR, True, "1,4"),
+                                                       ("apagar", ACK_APAGAR, False, "1"),
+                                                       ("activar", ACK_ACTIVAR, True, "1,4")):
+            ya = len(canal.mandado())
+            assert mandar(web, comando) == comando
+            assert esperar(lambda: canal.mandado()[ya:] == [("texto", confirmacion)])
+            salud = web.get("/salud").json()
+            assert (salud["activo"], salud["bandeja"]) == (activo, bandeja)
+            if not activo:
+                assert mandar(web, "hola", conversacion=500, quien=CLIENTE, inbox=MESSENGER) == "ignorado"
+                assert mandar(web, "hola") == "apagado"
+
+    assert canal.mandado("500") == [] and modelo.entradas == []
+
+
+def test_el_activar_de_un_cliente_no_suma_messenger():
+    servicio, canal, almacen, _ = en_prueba([AIMessage("En qué te puedo ayudar?")])
+
+    with servidor(servicio, canal) as web:
+        assert mandar(web, "activar", quien=CLIENTE) == "recibido"
+        assert esperar(lambda: len(canal.mandado()) == 2)
+
+    assert canal.bandejas == ("1",) and almacen.leer_ajuste("agente") == "activo"
+
+
+@pytest.mark.parametrize("bandeja_id, al_activar, antes, despues", [
+    ("1", "4", ("1",), ("1", "4")),
+    ("1,4", "4", ("1", "4"), ("1", "4")),  # la que ya se atiende siempre no espera a nadie
+    ("", "4", (), ()),                     # vacía son todas: sumar una no puede dejar afuera a las demás
+    ("1", "", ("1",), ("1",)),
+    ("1", None, ("1",), ("1",)),
+])
+def test_que_bandejas_se_atienden_antes_y_despues_de_activar(bandeja_id, al_activar, antes, despues):
+    canal = canal_con_duenos(bandeja_id=bandeja_id, al_activar=al_activar)
+    servicio = AtencionF7(canal, AlmacenEnMemoria(), modelo=ModeloFalso([]), leer_hojas=leer_hojas_falso)
+    assert servicio.apagado() is False and canal.bandejas == antes
+    assert servicio.ejecutar_comando("27", "activar") == ACK_ACTIVAR
+    assert canal.bandejas == despues
+
+
+def test_messenger_sigue_sumado_despues_de_un_reinicio_y_una_bandeja_nueva_espera_su_activar(tmp_path):
+    def arrancar(al_activar="4"):
+        almacen = AlmacenSQL.sqlite(tmp_path / "f7.db")
+        almacen.preparar()
+        canal = canal_con_duenos(al_activar=al_activar)
+        servicio = AtencionF7(canal, almacen, modelo=ModeloFalso([]), leer_hojas=leer_hojas_falso)
+        return servicio, canal, servicio.apagado()
+
+    servicio, canal, _ = arrancar()
+    assert canal.bandejas == ("1",)
+    servicio.ejecutar_comando("27", "activar")
+    assert arrancar()[1].bandejas == ("1", "4")
+
+    servicio, canal, _ = arrancar(al_activar="4,7")  # otro canal, por ejemplo Instagram
+    assert canal.bandejas == ("1", "4")
+    servicio.ejecutar_comando("27", "activar")
+    assert canal.bandejas == ("1", "4", "7")
+
+    servicio.ejecutar_comando("27", "apagar")
+    _, canal, apagado = arrancar()
+    assert apagado is True and canal.bandejas == ("1",)
+
+
+def test_si_no_se_puede_guardar_messenger_no_se_suma():
+    class SinGuardar(AlmacenEnMemoria):
+        def guardar_ajuste(self, clave, valor):
+            raise RuntimeError("la base no contesta")
+
+    canal = canal_con_duenos(al_activar="4")
+    servicio = AtencionF7(canal, SinGuardar(), modelo=ModeloFalso([]), leer_hojas=leer_hojas_falso)
+    with pytest.raises(RuntimeError):
+        servicio.ejecutar_comando("27", "activar")
+    assert canal.bandejas == ("1",) and canal.mandado() == []
+
+
+def test_las_bandejas_que_se_suman_por_defecto_y_por_variable(monkeypatch):
+    monkeypatch.delenv("F7_BANDEJAS_AL_ACTIVAR", raising=False)
+    assert bandejas_al_activar() == BANDEJAS_AL_ACTIVAR == "4"
+    monkeypatch.setenv("F7_BANDEJAS_AL_ACTIVAR", " 4,7 ")
+    assert bandejas_al_activar() == "4,7"
+    monkeypatch.setenv("F7_BANDEJAS_AL_ACTIVAR", "")
+    assert bandejas_al_activar() == ""
+
+
+@pytest.mark.parametrize("guardado, activo, bandeja", [
+    ("activo", True, "1"),      # como está hoy en producción: lo prendió la versión anterior
+    ("activo:4", True, "1,4"),  # después de un «activar»
+    ("apagado", False, "1"),
+    (None, True, "1"),          # una base nueva
+])
+def test_el_servidor_arranca_como_quedo_guardado(monkeypatch, guardado, activo, bandeja):
+    from fastapi.testclient import TestClient
+
+    for variable in ("CHATWOOT_BANDEJA_ID", "F7_BANDEJAS_AL_ACTIVAR"):
+        monkeypatch.delenv(variable, raising=False)
+    almacen = AlmacenEnMemoria()
+    if guardado:
+        almacen.guardar_ajuste("agente", guardado)
+    config = config_de_prueba(chatwoot_url="https://chatwoot.ejemplo.com", chatwoot_token="falso", chatwoot_cuenta_id="1")
+
+    with TestClient(crear_app_f7(config, modelo=ModeloFalso([]), almacen=almacen, leer_hojas=leer_hojas_falso)) as web:
+        salud = web.get("/salud").json()
+        ajeno = mandar(web, "hola", conversacion=500, quien=CLIENTE, inbox={"id": 3})
+
+    assert (salud["activo"], salud["bandeja"], salud["se_suman_al_activar"]) == (activo, bandeja, "4")
+    assert ajeno == "ignorado"

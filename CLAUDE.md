@@ -196,7 +196,7 @@ Pedido de Mateo (conversación 10, Melanie por WhatsApp): el agente preguntó «
 Pedido de Mateo: que el agente atienda también Messenger e Instagram. Entran por Chatwoot, como WhatsApp.
 
 - **Messenger: conectado a Chatwoot el 23/12 por Mateo.** Bandeja **4** («F7 - Fundas a Medida», página de Facebook). Chatwoot usa una app de Meta de Mateo. Mateo confirmó el 24/12 que los mensajes enviados desde Chatwoot les llegan a los clientes.
-- **El agente (24/12):** `CHATWOOT_BANDEJA_ID` acepta varias bandejas separadas por coma. Para atender WhatsApp y Messenger va `1,4` (`bandejas_de` en `canal.py`). Sin poner sigue siendo la 1. El mismo guion, precios y pase a Candela. **Falta que Mateo lo despliegue con `CHATWOOT_BANDEJA_ID=1,4`**; hasta entonces el servidor atiende solo la 1 (ver `/salud`).
+- **El agente (24/12):** `CHATWOOT_BANDEJA_ID` acepta varias bandejas separadas por coma. Para atender WhatsApp y Messenger va `1,4` (`bandejas_de` en `canal.py`). Sin poner sigue siendo la 1. El mismo guion, precios y pase a Candela. Se desplegó así el 24/12. **Desde el 30/12 la variable va en `1`** y Messenger se suma cuando un dueño manda «activar» (ver «activar» suma Messenger).
 - **Convivencia con las personas:** lo que Melanie o Alan contestan directo desde Facebook entra a Chatwoot como mensaje saliente, pero el agente no lo ve ni lo tiene en su memoria. El 24/12 a las 14:30 se les puso «humano» a las 53 conversaciones de Messenger que ya existían (hasta la #80), para que el agente tome solo las nuevas. Para tomar una charla hay que ponerle «humano» en Chatwoot.
 - **Sin probar:** fotos y videos por Messenger, la confirmación de entrega en ese canal y el modelo real atendiendo ahí. Las pruebas son con Chatwoot de mentira (`tests/test_f7_produccion.py`).
 - **Nombres «John Doe»:** Chatwoot los pone cuando Facebook no le deja leer el perfil. Falta que Meta apruebe «Business Asset User Profile Access» en la app. No frena al agente.
@@ -222,6 +222,17 @@ Pedido de Mateo: que los dueños puedan apagar y volver a prender el agente escr
 - **Se guarda en la base** (tabla `f7_ajustes`): un reinicio o un despliegue no lo vuelve a prender. El `/salud` muestra `"activo": true` o `false`.
 - **Avisado a Mateo:** lo que los clientes escriben con el agente apagado no queda en su memoria; al reactivarlo sigue cada charla desde lo último que él sabía. Una respuesta que el agente estaba pensando cuando llegó «apagar» no sale.
 - Código: `comando_de_duenos` en `textos.py`, `comando_de_dueno` en `canal.py`, `apagado` y `ejecutar_comando` en `produccion.py`, y el enganche en `web/webhook.py`. Pruebas: `tests/test_f7_apagar_activar.py` (Chatwoot de mentira; falta verlo por WhatsApp).
+
+## «activar» suma Messenger (30/12)
+
+Pedido de Mateo: los dueños prueban el agente por WhatsApp, con Messenger apagado, y cuando les parece bien mandan «activar» y empieza a atender a los clientes también ahí. Con la versión anterior «activar» confirmaba, pero Messenger seguía afuera porque `CHATWOOT_BANDEJA_ID` estaba en `1`.
+
+- `CHATWOOT_BANDEJA_ID=1` son las bandejas que se atienden siempre. Las de `F7_BANDEJAS_AL_ACTIVAR` (sin poner: la 4, Messenger) se suman recién cuando un dueño manda «activar», y siguen sumadas aunque el servidor se reinicie. «apagar» corta todo; el «activar» siguiente vuelve a prender las dos. No hay que tocar variables.
+- En la base (`f7_ajustes`) queda «apagado», «activo» (solo las de siempre) o «activo:4». Una bandeja nueva, por ejemplo Instagram, espera su propio «activar».
+- En el `/salud`, `bandeja` son las que se atienden en ese momento y `se_suman_al_activar`, las que esperan. Esa segunda no existía antes: sirve para saber desde afuera si esta versión ya está desplegada.
+- Código: `sumar` en `canal.py`, `_tomar` y `ejecutar_comando` en `produccion.py`, `bandejas_al_activar` en `servidor.py`. Pruebas en `tests/test_f7_apagar_activar.py`; también se probó con el servidor real y un Chatwoot de mentira, pasando de la versión anterior a esta sobre la misma base.
+- **Avisado a Mateo:** al sumarse Messenger, el agente también toma las charlas viejas que no tienen «humano» (unas 400 al 30/12) si el cliente vuelve a escribir, sin saber lo que ya hablaron con las personas.
+- **Producción, 30/12:** en Chatwoot no entró nada entre las 20:03 del 29/12 y las 13:26 (la entrada web del servidor estaba caída; no se sabe por qué). A las 13:47 el servidor ya tenía el recorrido nuevo de fundas, con `CHATWOOT_BANDEJA_ID=1`. A las 13:50, a pedido de Mateo, Claude borró la memoria de las charlas de WhatsApp de los dueños (10, 13, 14 y 27) y prendió el agente.
 
 ## «Quiero información ¿Puedo chatear con alguien?» (25/12)
 

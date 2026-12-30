@@ -217,13 +217,14 @@ def test_con_postgres_las_consultas_usan_sus_marcadores():
 class CanalDeMentira(ChatwootF7):
     """El canal de F7 con una API de mentira: anota lo que se le pide y lo recuerda."""
 
-    def __init__(self, etiquetas=None, bandeja_id="1", falla=None):
+    def __init__(self, etiquetas=None, bandeja_id="1", falla=None, al_activar=None):
         super().__init__(
             url="https://chatwoot.ejemplo.com",
             token="token-falso",
             cuenta_id=1,
             etiqueta_humano="humano",
             bandeja_id=bandeja_id,
+            al_activar=al_activar,
         )
         self.llamadas: list[tuple] = []
         self._iniciales = list(etiquetas or [])
