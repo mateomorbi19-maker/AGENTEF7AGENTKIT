@@ -68,7 +68,16 @@ _FUNDAS_VIEJO = ("El enum `fundas` significa exclusivamente fundas a medida. Una
                  "usando el contexto o una aclaración breve.")
 _FUNDAS_NUEVO = ("El enum `fundas` significa fundas a medida. Si el cliente dice «funda» o «fundas» sin más, es "
                  "este producto: no pidas aclaración ni mandes la comparación. La comparación va solo si nombró "
-                 "tapizado, tapizar o tapicería, o si pregunta la diferencia entre las dos fundas.")
+                 "tapizado, tapizar o tapicería, o si pregunta la diferencia entre las dos fundas. "
+                 # 29/12 (Mateo): el recorrido de fundas. El video ya no va con la presentación.
+                 "En el recorrido de fundas el video de fundas lo manda el flujo, junto con las opciones para "
+                 "el vehículo, cuando el cliente ya eligió envío o taller y llamás buscar_precio: no lo mandes "
+                 "por tu cuenta para presentar el producto ni después de que eligió entre las dos fundas. "
+                 "Mandá material de fundas solo si el cliente pide verlo. "
+                 # 29/12 (Mateo): para elegir el diseño y el color va el catálogo de WhatsApp, no las fotos.
+                 "Si el cliente contesta a «Quisieras elegir el diseño y color o simplemente saber su valor ?» "
+                 "que quiere elegir, no mandes las fotos de los diseños ni la carta de colores: en su lugar va el "
+                 "link del catálogo.")
 _SOLICITUDES_VIEJO = "Conservá foto/video según lo pedido."
 _SOLICITUDES_NUEVO = "Si pide video, formato video."
 

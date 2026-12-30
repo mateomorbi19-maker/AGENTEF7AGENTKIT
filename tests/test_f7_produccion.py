@@ -534,7 +534,8 @@ def test_las_etiquetas_se_leen_de_chatwoot_y_si_no_se_puede_se_entera():
 
 # -- La atención: un mensaje de Chatwoot entra, corre el turno y sale la respuesta ----
 
-VIDEO_DE_PRESENTACION = "MP02-presentacion-fundas-a-medida-messenger.mp4"
+VIDEO_DE_PRESENTACION = "MP02-fundas-a-medida-2026-12.mp4"  # el video nuevo de fundas a medida (29/12)
+VIDEO_COMPARATIVO = "MP01-comparacion-fundas-y-tipo-tapizado-messenger.mp4"
 
 
 @pytest.fixture
@@ -558,6 +559,26 @@ def atencion(respuestas, canal=None, almacen=None, media=None, modelo=None):
         carpeta_media=media, pausa=2.0, dormir=pausas.append,
     )
     return servicio, canal, almacen, modelo, pausas
+
+
+def test_a_fundas_para_un_vehiculo_contesta_el_codigo_y_la_charla_queda_guardada():
+    # 29/12 (Mateo): lo primero es envío o taller. Sale sin el modelo y el turno siguiente ya lo sabe.
+    servicio, canal, almacen, modelo, _ = atencion([AIMessage("Dale")])
+
+    servicio.atender("27", "hola, fundas para un clio")
+
+    assert modelo.entradas == []
+    assert canal.mandado() == [
+        ("texto", SALUDO_INICIAL),
+        ("texto", "Hacemos envios a todo el pais y nuestro taller esta situado en CABA"),
+        ("texto", "Quisieras la opción de envio o colocarlo en nuestro taller?"),
+    ]
+    servicio.atender("27", "que garantia tienen?")
+    assert [m.content for m in modelo.entradas[0][-3:]] == [
+        "hola, fundas para un clio",
+        "Hacemos envios a todo el pais y nuestro taller esta situado en CABA. Quisieras la opción de envio o "
+        "colocarlo en nuestro taller?",
+        "que garantia tienen?"]
 
 
 def test_el_primer_mensaje_saluda_y_contesta_por_chatwoot():
@@ -592,19 +613,51 @@ def test_cada_conversacion_tiene_su_propia_memoria():
     assert canal.mandado("28")[0] == ("texto", SALUDO_INICIAL)
 
 
-def test_la_cotizacion_y_el_video_salen_en_el_orden_del_turno(media):
+def test_los_textos_el_video_y_la_cotizacion_salen_en_el_orden_del_turno(media):
     servicio, canal, _, _, _ = atencion(
         [llamada("buscar_precio", "pedido", PEDIDO_CLIO), AIMessage("")], media=media
     )
 
+    # 29/12 (recorrido de fundas de Mateo): en el taller primero ve las dos fundas, con el video
+    # comparativo entre los textos y la pregunta.
     servicio.atender("27", "hola, precio de fundas para clio\nen el taller")
 
     mandado = canal.mandado()
-    assert [tipo for tipo, _ in mandado] == ["texto", "texto", "texto", "archivo", "texto"]
-    assert mandado[0][1] == SALUDO_INICIAL
-    assert mandado[1][1].startswith("Cada funda se realiza a medida")
-    assert mandado[3] == ("archivo", VIDEO_DE_PRESENTACION)
-    assert "$150.000" in mandado[4][1]
+    assert mandado == [
+        ("texto", SALUDO_INICIAL),
+        ("texto", "Tengo estas dos opciones para ofrecerte"),
+        ("texto", "El diseño y color es a eleccion"),
+        ("archivo", VIDEO_COMPARATIVO),
+        ("texto", "Cual de las dos opciones se adapta mas a lo que estas buscando?"),
+    ]
+
+    # Elige la primera y sale la cotización, sin pasar por el modelo.
+    servicio.atender("27", "la primera")
+
+    assert len(canal.mandado()) == 6 and "$150.000" in canal.mandado()[-1][1]
+
+
+def test_para_elegir_el_diseno_y_el_color_llega_el_catalogo_de_whatsapp_y_no_las_fotos(media):
+    # 29/12 (Mateo): «en vez de enviar las fotos enviamos eso». Con envío y un vehículo que no figura
+    # en tipo tapizado ve solo las fundas a medida; si quiere elegir, le llegan el link y la pregunta.
+    servicio, canal, _, _, _ = atencion(
+        [llamada("buscar_precio", "pedido", PEDIDO_CLIO), AIMessage("")], media=media
+    )
+    servicio.atender("27", "hola, precio de fundas para clio\ncon envio")
+    assert canal.mandado()[-1] == ("texto", "Quisieras elegir el diseño y color o simplemente saber su valor ?")
+    antes = len(canal.mandado())
+
+    servicio.atender("27", "quiero elegir el diseño y color")
+
+    assert canal.mandado()[antes:] == [
+        ("texto", "https://wa.me/c/5491156013327"),
+        ("texto", "Hay alguna de estas opciones que te haya gustado?"),
+    ]
+
+    # Elige una y sale la cotización, sin pasar por el modelo.
+    servicio.atender("27", "el baston en negro")
+
+    assert len(canal.mandado()) == antes + 3 and "$150.000" in canal.mandado()[-1][1]
 
 
 def test_el_video_sale_con_su_archivo_y_su_tipo(media):
@@ -959,13 +1012,13 @@ def test_un_audio_se_contesta_con_lo_que_dice():
     canal = CanalDeMentira()
     canal.bajar = lambda direccion, tope: (b"audio", "audio/ogg")
     servicio, _, _, modelo, _ = atencion([AIMessage("Dale")], canal=canal)
-    lector = LectorF7(canal, transcribir=lambda datos, tipo, nombre: "quiero fundas para un clio")
+    lector = LectorF7(canal, transcribir=lambda datos, tipo, nombre: "quiero fundas para un clio, soy de lanus")
 
     with servidor(servicio, canal, lector=lector) as web:
         web.post(f"/chatwoot/{TOKEN}", json=evento("", conversacion=27, attachments=[AUDIO]))
         assert esperar(lambda: len(canal.mandado()) == 2)
 
-    assert modelo.entradas[0][-1].content == "quiero fundas para un clio", "el audio entra como texto, sin agregados"
+    assert modelo.entradas[0][-1].content == "quiero fundas para un clio, soy de lanus", "el audio entra como texto, sin agregados"
 
 
 def test_un_audio_que_no_se_puede_escuchar_pasa_a_candela():
@@ -1142,7 +1195,8 @@ def test_el_canal_sabe_cuando_un_mensaje_ya_se_entrego():
 
 
 def test_despues_de_un_video_espera_a_que_llegue_antes_de_mandar_lo_siguiente(media):
-    # Sin esperar, la cotización (texto) le llegaría al cliente antes que el video.
+    # Sin esperar, el texto que sigue al video le llegaría al cliente antes que el video. Desde el 29/12
+    # lo que sigue al video comparativo es la pregunta de las dos opciones (antes, la cotización).
     canal = CanalDeMentira()
     canal.estados_de_entrega = ["sent", "sent", "delivered"]
     servicio, _, _, _, _ = atencion(
@@ -1153,9 +1207,9 @@ def test_despues_de_un_video_espera_a_que_llegue_antes_de_mandar_lo_siguiente(me
 
     subida = _donde(canal, lambda metodo, camino, _: metodo == "SUBIR")[0]
     consultas = canal.consultas_de_entrega()
-    cotizacion = _donde(canal, lambda metodo, camino, _: metodo == "POST" and camino.endswith("/messages"))[-1]
+    pregunta = _donde(canal, lambda metodo, camino, _: metodo == "POST" and camino.endswith("/messages"))[-1]
     assert len(consultas) == 3
-    assert subida < consultas[0] and consultas[-1] < cotizacion
+    assert subida < consultas[0] and consultas[-1] < pregunta
 
 
 def test_si_whatsapp_no_confirma_la_entrega_igual_se_manda_lo_que_sigue(media):
@@ -1167,7 +1221,8 @@ def test_si_whatsapp_no_confirma_la_entrega_igual_se_manda_lo_que_sigue(media):
 
     servicio.atender("27", "hola, precio de fundas para clio\nen el taller")
 
-    assert "$150.000" in canal.mandado()[-1][1]
+    # 29/12: lo que sigue al video ya no es la cotización, es la pregunta de las dos opciones.
+    assert canal.mandado()[-1] == ("texto", "Cual de las dos opciones se adapta mas a lo que estas buscando?")
     assert len(canal.consultas_de_entrega()) <= 12, "se cansa de preguntar"
 
 
@@ -1299,10 +1354,11 @@ def test_si_whatsapp_rechaza_el_video_no_sigue_como_si_nada(media):
         [llamada("buscar_precio", "pedido", PEDIDO_CLIO), AIMessage("")], canal=canal, media=media
     )
 
-    with pytest.raises(ErrorDeEntrega, match="MP02"):
+    # 29/12: el video del turno es el comparativo (MP01) y lo que seguía, su pregunta.
+    with pytest.raises(ErrorDeEntrega, match="MP01"):
         servicio.atender("27", "hola, precio de fundas para clio\nen el taller")
 
-    assert "$150.000" not in " ".join(texto for _, texto in canal.mandado())
+    assert "Cual de las dos opciones" not in " ".join(texto for _, texto in canal.mandado())
 
 
 def test_si_llega_borrar_mientras_espera_la_entrega_del_video_no_manda_lo_que_sigue(media):

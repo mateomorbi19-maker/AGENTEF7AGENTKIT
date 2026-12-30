@@ -754,9 +754,58 @@ def _precios_para(row: dict, grupo: str, modalidad: str) -> dict:
     return _con_cuotas(precios)
 
 
-def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), cabina_cliente=None) -> dict:
+def fila_en_fundas(consulta: dict, modelo, fundas_a_medida, modalidad: str, cabina_cliente=None) -> dict | None:
+    """La fila de fundas a medida que se cotizaría para ese nombre de vehículo, o None si no se define una."""
+    if not fundas_a_medida or not modelo:
+        return None
+    pedida = {"producto": "fundas", "modelo": modelo, "cantidad": 1}
+    if consulta.get("anio"):
+        pedida["anio"] = consulta["anio"]
+    fila = resolver(pedida, fundas_a_medida, modalidad, (), cabina_cliente)
+    return fila if fila["estado"] == "cotizado" else None
+
+
+def del_mismo_vehiculo(hallado: dict, consulta: dict, filas: list[dict], propia: dict, en_fundas) -> dict:
+    """Lo hallado en la hoja TIPO TAPIZADO, sin las filas de otro vehículo parecido al del cliente.
+
+    29/12, barrido del recorrido de fundas. Mateo: las dos opciones van si «su modelo de vehículo
+    aparece en la lista de precios de tipo tapizado». Esa lista es corta y el buscador elige lo más
+    parecido: a un Gol le daba el Gol Trend; a una Sharan, la Suran; y a una Range Rover, que se
+    parece a Ranger, le pedía que repitiera el modelo. La hoja de fundas a medida tiene casi todos
+    los autos: `propia` es la fila del cliente ahí y `en_fundas(nombre)`, la de cualquier nombre.
+
+    Una fila es de otro vehículo si trae en el nombre algo que el cliente no escribió y, en fundas a
+    medida, ese nombre es otra fila. Si el cliente no nombró la suya tal cual («polo», que puede ser
+    un Polo Track), no se descarta nada.
+    """
+    from .vehiculos import agrega_al_nombre, sobrantes
+
+    def nombre(row) -> str:
+        return describir_modelo(row["modelo"])["base"]  # sin los años: «RANGER 2015/6» es «ranger»
+
+    def es_la_suya(row) -> bool:
+        otra = en_fundas(nombre(row))
+        return otra is not None and normal(otra["modelo"]) == normal(propia["modelo"])
+
+    indices = hallado["indices"]
+    if hallado["estado"] == "confusion":
+        quedan = [i for i in indices if es_la_suya(filas[i])]
+    elif sobrantes(consulta.get("modelo"), propia["modelo"], propia.get("marca_fila"), consulta.get("configuracion")):
+        return hallado
+    else:
+        quedan = [i for i in indices if not agrega_al_nombre(consulta.get("modelo"), nombre(filas[i]),
+                                                             filas[i].get("marca")) or es_la_suya(filas[i])]
+    if quedan == indices and hallado["estado"] != "confusion":
+        return hallado
+    return {"estado": "candidatas" if quedan else "no_encontrado", "indices": quedan}
+
+
+def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), cabina_cliente=None,
+             fundas_a_medida=None) -> dict:
     # `ofrecidas` (corrección del 20/11): las opciones que la herramienta ya le ofreció al cliente
     # en turnos anteriores de la conversación, como las devuelve clave_opcion.
+    # `fundas_a_medida` (29/12): las filas de esa hoja. En el tipo tapizado sirven para saber de qué
+    # vehículo habla el cliente (ver del_mismo_vehiculo). Sin ellas se busca como siempre.
     item = {"producto": consulta["producto"], "modelo": consulta.get("modelo") or None,
             "estado": "requiere_aclaracion", "precios": {}, "cantidad": consulta["cantidad"], "fuentes": []}
 
@@ -844,6 +893,15 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
             hallado = {"estado": "candidatas", "indices": doble["indices"] + sin_cabina}
             detalle_cabina = con_doble
             supone_doble = True
+    es_tapizado = consulta["producto"] == "tipo tapizado"
+    sin_medidas = {**item, "estado": "no_encontrado", "motivo": TEXTO_SIN_MEDIDAS}
+
+    def en_fundas(nombre):
+        return fila_en_fundas(consulta, nombre, fundas_a_medida, modalidad, cabina_cliente)
+
+    propia = en_fundas(consulta.get("modelo")) if es_tapizado else None
+    if propia and hallado["indices"]:
+        hallado = del_mismo_vehiculo(hallado, consulta, filas, propia, en_fundas)
     # Corrección del 20/11 (campaña de pruebas): con opciones y el año dado, primero decide el año.
     en_duda = hallado["estado"] == "opciones" and bool(hallado["indices"])
     if not en_duda and (hallado["estado"] != "candidatas" or not hallado["indices"]):
@@ -921,6 +979,11 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
                 not con_anos and len(candidatas) < len(todas_por_modelo)):
             candidatas = [row for row in candidatas if describir_modelo(row["modelo"])["rangos"]
                           or not otra_cabina(row)]
+        if not candidatas and es_tapizado:
+            # 29/12 (Mateo): «si elige las fundas tipo tapizado y sus medidas no están, hay que
+            # invitarlo a pasar por el taller». La lista dice desde qué año hay medidas: antes de ese
+            # año no las hay. Pasaba a Candela sin respuesta (Ranger 2012, Onix 2014, Tracker 2023).
+            return sin_medidas
         if not candidatas:
             return aclarar("El año indicado no está cubierto por las variantes publicadas.",
                            opciones(todas_por_modelo), derivar=True)
@@ -935,6 +998,13 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         if especificas:
             candidatas = [row for row in candidatas if describir_modelo(row["modelo"])["rangos"]
                           or sin_generacion(row) not in especificas]
+    # 29/12: una fila sin ningún importe no compite con la que lo tiene, si es del mismo vehículo:
+    # «Chery Tiggo» son dos filas, «TIGGO 3» vacía y «TIGGO 3 - 5» con el precio, y preguntaba el año
+    # y pasaba a Candela. «FOCUS 3» no es del mismo vehículo que «TIGGO 3».
+    con_importe = [set(palabras(row["modelo"]).split()) for row in candidatas
+                   if any(g["precios"] for g in row["grupos"].values())]
+    candidatas = [row for row in candidatas if any(g["precios"] for g in row["grupos"].values())
+                  or not any(set(palabras(row["modelo"]).split()) <= otra for otra in con_importe)]
     # Corrección del 20/11 (campaña de pruebas): si ya se le ofrecieron estas opciones y ahora llega
     # el nombre exacto de una (208 frente a 208 GT, DUSTER frente a DUSTER 2017+), es esa. No se
     # vuelve a preguntar ni, más abajo, se le pide confirmar el año de la variante que eligió.
@@ -947,6 +1017,12 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         grupo = configuracion(consulta.get("configuracion"))
     else:
         grupo = "unidad"
+
+    if propia and grupo == "5 plazas" and not any(
+            (row["grupos"].get(grupo) or {}).get("precios") for row in candidatas):
+        # 29/12: está en la lista de tipo tapizado pero sin el juego completo (PARTNER 2018, sin importes;
+        # DUSTER, solo las delanteras), y en fundas a medida es un auto de cinco plazas: no hay medidas.
+        return sin_medidas
 
     def mismo_precio(varias_filas) -> bool:
         return len({json.dumps(_precios_para(row, grupo, modalidad), sort_keys=True) for row in varias_filas}) == 1
@@ -1009,6 +1085,13 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         desde = [r["min"] for r in rangos_de(row) if not anio or r["min"] <= anio <= r["max"]]
         return max(desde) if desde else None
 
+    def con_cada_anio() -> list[dict]:
+        """La misma consulta con cada año que puede cambiar algo: los bordes de las filas, uno viejo y uno nuevo."""
+        bordes = {r[k] + d for row in todas_por_modelo for r in describir_modelo(row["modelo"])["rangos"]
+                  for k in ("min", "max") for d in (-1, 0, 1)}
+        return [resolver({**consulta, "anio": a}, filas, modalidad, ofrecidas, cabina_cliente, fundas_a_medida)
+                for a in sorted({a for a in bordes if 1980 <= a <= 2027} | {1995, 2026})]
+
     def igual_con_cualquier_anio() -> dict | None:
         """17/12: la cotización, si con todos los años posibles sale el mismo importe.
 
@@ -1017,10 +1100,7 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
         cotiza (D2 del 14/12: se define un modelo y, si el año varía, lo ve Candela). Si algún año
         cambia el importe o no tiene precio, se sigue preguntando.
         """
-        bordes = {r[k] + d for row in todas_por_modelo for r in describir_modelo(row["modelo"])["rangos"]
-                  for k in ("min", "max") for d in (-1, 0, 1)}
-        anios = sorted({a for a in bordes if 1980 <= a <= 2027} | {1995, 2026})
-        salen = [resolver({**consulta, "anio": a}, filas, modalidad, ofrecidas, cabina_cliente) for a in anios]
+        salen = con_cada_anio()
         if any(r["estado"] != "cotizado" for r in salen) or len(
                 {json.dumps(r["precios"], sort_keys=True) for r in salen}) != 1:
             return None
@@ -1089,6 +1169,13 @@ def resolver(consulta: dict, filas: list[dict], modalidad: str, ofrecidas=(), ca
     # nada para cotizar con ningún año. No se pregunta el año: sigue hasta «sin precio», que pasa
     # a una persona. Antes se preguntaba y, con la respuesta, la conversación pasaba igual.
     if not anio and descripcion["rangos"] and not elegida and elegido["precios"] and not colapsado:
+        return aclarar(PREGUNTA_ANIO, opciones(candidatas))
+    if es_tapizado and modalidad == "envio" and not anio and not elegida and elegido["precios"] and any(
+            r["estado"] != "cotizado" for r in con_cada_anio()):
+        # 29/12 (Mateo): con envío, si para saber si hay medidas hace falta el año, «hay que preguntar
+        # el año». Todas las filas de Ranger valen lo mismo y por eso no se preguntaba, pero arrancan
+        # en 2015: sin el año se le ofrecía el tipo tapizado a una de 2010. En el taller no hace
+        # falta: las medidas se pueden tomar.
         return aclarar(PREGUNTA_ANIO, opciones(candidatas))
     plazas_fila = _RX_PLAZAS.search(palabras(elegido["row"]["modelo"]))
     if es_asiento and grupo == "5 plazas" and plazas_fila and int(plazas_fila.group(1)) != 5:
@@ -1356,6 +1443,19 @@ _MEDIO_DEL_TOTAL = {"transferencia": " por transferencia", "efectivo": " en efec
                     "cuotas": " en 3 cuotas sin interés"}
 
 
+def cierra_con_la_del_taller(items: list[dict], pedido: dict) -> bool:
+    """¿La cotización cierra con «Quisieras visitarnos para conocer la calidad del trabajo…»?
+
+    Pedido de Mateo del 29/12: toda cotización de fundas a medida o de tipo tapizado para colocar
+    en el taller cierra con esa pregunta, también fuera de la promo de diciembre. Con envío no se
+    lo invita al taller, y alfombras, cubrevolantes y el resto siguen sin pregunta de cierre.
+    """
+    metodo = pedido.get("metodo_pago")
+    return pedido.get("modalidad") == "caba" and any(
+        item["producto"] in ("fundas", "tipo tapizado") and item["estado"] == "cotizado"
+        and centavos(item["precios"].get(metodo)) is not None for item in items)
+
+
 def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
              dichas: frozenset = frozenset(), solo_cuotas: bool = False) -> list[str]:
     """Los mensajes de la cotización: uno por globo de WhatsApp, en el orden en que salen.
@@ -1366,6 +1466,9 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
 
     1/12: con `promo`, el juego completo de fundas a medida y de tipo tapizado sale con el texto
     de diciembre, en un mensaje propio, y la cotización termina con la pregunta de su modalidad.
+
+    29/12: la cotización de fundas a medida o de tipo tapizado para el taller termina siempre con
+    la pregunta del taller (`cierra_con_la_del_taller`).
 
     8/12 (campaña del 6/12): el vehículo se nombra como lo nombró el cliente (`dichas` son las
     palabras de sus mensajes), en todos los mensajes, y «todo junto» dice el total de la compra.
@@ -1439,8 +1542,9 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
         juntos = ", ".join(productos[:-1]) + " y " + productos[-1] if len(productos) > 1 else productos[0]
         if len(distintos) == 1:
             juntos += para + distintos[0]
-        return [TOTAL_DE_LA_COMPRA.format(productos=juntos, importe=dinero(totales[metodo]),
-                                          medio=_MEDIO_DEL_TOTAL[metodo])]
+        total = TOTAL_DE_LA_COMPRA.format(productos=juntos, importe=dinero(totales[metodo]),
+                                          medio=_MEDIO_DEL_TOTAL[metodo])
+        return ["\n\n".join([total, promo_dic.PREGUNTA_TALLER]) if cierra_con_la_del_taller(items, pedido) else total]
 
     # El mismo producto, con la misma cobertura, para varios vehículos, va junto: el primero con
     # su texto y los demás cortos. Con más de un juego cada uno conserva su oración (lleva el total
@@ -1526,7 +1630,17 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
     if any(clase == "diciembre" for clase, _ in piezas):
         # 1/12: la pregunta de cierre de Mateo, una vez, al final del último mensaje.
         globos[-1].append(promo_dic.PREGUNTA_TALLER if pedido["modalidad"] == "caba" else promo_dic.PREGUNTA_ENVIO)
+    elif cierra_con_la_del_taller(items, pedido) and not any(clase == "cuotas" for clase, _ in piezas):
+        # 29/12: para el taller, también fuera de la promo. La respuesta de las cuotas solas no la
+        # repite: esa pregunta ya salió con la cotización y sigue sin contestar.
+        globos[-1].append(promo_dic.PREGUNTA_TALLER)
     return ["\n\n".join(parrafos) for parrafos in globos]
+
+
+def _filas_de_fundas(sheets) -> list[dict] | None:
+    """Las filas de la hoja de fundas a medida, si vino. Solo orienta la búsqueda: si falta, no traba nada."""
+    hojas = [s for s in sheets if objeto(s) and normal(s.get("title")) == normal(PRODUCTOS["fundas"])]
+    return leer_hoja(hojas[0]) if len(hojas) == 1 else None
 
 
 def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=None, promo=False,
@@ -1566,8 +1680,9 @@ def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=No
         if filas is None:
             return {**salida, "estado": "error_consulta", "aclaraciones": ["No se pudo interpretar la lista de precios."]}
         datos[titulo] = filas
-    items = [resolver(c, datos[PRODUCTOS[c["producto"]]], pedido["modalidad"], ofrecidas, cabina_cliente)
-             for c in pedido["consultas"]]
+    fundas_a_medida = _filas_de_fundas(sheets)
+    items = [resolver(c, datos[PRODUCTOS[c["producto"]]], pedido["modalidad"], ofrecidas, cabina_cliente,
+                      fundas_a_medida) for c in pedido["consultas"]]
     for item in items:
         if item["estado"] == "cotizado" and centavos(item["precios"].get(pedido["metodo_pago"])) is None:
             item["estado"] = "sin_precio"
@@ -1607,7 +1722,7 @@ def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=No
     globos = mensajes(items, totales, pedido, promo, dichas, solo_cuotas)
     return {**salida, "estado": estado, "items": items, "totales": totales, "aclaraciones": aclaraciones,
             # Desde el 16/11 ninguna cotización lleva pregunta final (pedido de Mateo). 1/12: salvo
-            # la de la promo de diciembre.
+            # la de la promo de diciembre. 29/12: y la de fundas para el taller, siempre.
             "pregunta_comercial_incluida": bool(globos) and globos[-1].endswith(
                 (promo_dic.PREGUNTA_TALLER, promo_dic.PREGUNTA_ENVIO)),
             # 14/12: la cotización en cuotas va sola; la pregunta de la promo ya salió y sigue pendiente.

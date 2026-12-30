@@ -203,10 +203,11 @@ def test_la_primera_cotizacion_pedida_en_cuotas_sigue_saliendo_entera(diciembre)
 
 def test_en_el_turno_la_pregunta_por_las_cuotas_la_contesta_el_modelo_con_la_cotizacion_en_cuotas(diciembre):
     en_cuotas = {**FUNDAS_GOL, "metodo_pago": "cuotas"}
-    a, modelo = agente([AIMessage(PREGUNTA_MODALIDAD), llamada("buscar_precio", "pedido", FUNDAS_GOL), AIMessage(""),
+    a, modelo = agente([llamada("buscar_precio", "pedido", FUNDAS_GOL), AIMessage(""),
                         llamada("buscar_precio", "pedido", en_cuotas), AIMessage("")])
     a.responder("hola, precio de fundas para un gol trend")
-    a.responder("en el taller")
+    a.responder("en el taller")  # 29/12: primero ve las dos fundas…
+    assert any(g.tipo == "cotizacion" for g in a.responder("la primera").globos)  # …elige y sale la cotización
     llamadas = len(modelo.entradas)
     r = a.responder("En cuotas es lo mismo?")
     assert len(modelo.entradas) > llamadas and "humano" not in a.sesion.etiquetas
@@ -231,8 +232,14 @@ def test_la_respuesta_a_la_pregunta_de_modalidad_se_lee_con_libertad(texto, espe
     assert mod.respuesta_a_la_pregunta(texto) == esperado
 
 
+def _le_muestra_las_dos_fundas(r) -> bool:
+    """El paso del recorrido de fundas (29/12) que sigue a elegir el taller: el comparativo y su pregunta."""
+    return (piezas(r) == ["MP01"] and textos(r)[-1] == PREGUNTA_DE_COMPARACION
+            and not any(g.tipo == "cotizacion" for g in r.globos))
+
+
 def _hasta_la_pregunta_de_modalidad(*despues):
-    a, modelo = agente([AIMessage(PREGUNTA_MODALIDAD), *despues])
+    a, modelo = agente(despues)  # esa pregunta la hace el código (29/12)
     r = a.responder("hola, precio de fundas para un gol trend")
     assert PREGUNTA_MODALIDAD.split(". ")[1] in textos(r)
     return a, modelo
@@ -243,7 +250,8 @@ def test_lo_coloco_ahi_despues_de_la_pregunta_es_el_taller(diciembre, respuesta)
     a, _ = _hasta_la_pregunta_de_modalidad(llamada("buscar_precio", "pedido", FUNDAS_GOL), AIMessage(""))
     r = a.responder(respuesta)
     assert r.detalle["modalidad"] == "caba"
-    assert any(g.tipo == "cotizacion" and "$330.000" in g.texto for g in r.globos)
+    # 29/12 (recorrido de fundas): con el taller elegido se le muestran las dos fundas; después se cotiza.
+    assert _le_muestra_las_dos_fundas(r)
     assert PREGUNTA_MODALIDAD.split(". ")[1] not in textos(r), "no vuelve a preguntar"
     # Y sigue decidido en el turno siguiente, aunque el cliente pregunte otra cosa.
     siguiente = a.responder("y cuanto tardan?")
@@ -261,9 +269,9 @@ def test_si_el_codigo_no_la_reconoce_vale_la_modalidad_que_leyo_el_modelo(diciem
     a, modelo = _hasta_la_pregunta_de_modalidad(llamada("buscar_precio", "pedido", con_taller), AIMessage(""))
     r = a.responder("prefiero pasar por el local")
     assert mod.respuesta_a_la_pregunta("prefiero pasar por el local") is None
-    assert "RESPUESTA A ENVÍO O TALLER" in _sistema(modelo, 1)
+    assert "RESPUESTA A ENVÍO O TALLER" in _sistema(modelo, 0)
     assert r.detalle["modalidad_leida_por_el_modelo"] == "caba"
-    assert any(g.tipo == "cotizacion" and "$330.000" in g.texto for g in r.globos)
+    assert _le_muestra_las_dos_fundas(r)  # 29/12: con el taller, las dos fundas; después se cotiza
     # Queda anotada para los turnos siguientes…
     assert a.responder("y cuanto tardan?").detalle["modalidad"] == "caba"
     # …hasta que el cliente vuelve a nombrar el envío o el taller.
@@ -403,8 +411,13 @@ def test_en_el_turno_al_cliente_no_le_llegan_textos_internos(diciembre):
                           {"producto": "fundas", "modelo": "Polo"}], "tipo_solicitud": "consulta"}
     a, _ = agente([AIMessage(PREGUNTA_MODALIDAD), llamada("buscar_precio", "pedido", todo), AIMessage("")])
     a.responder("buenas, cuanto me sale el cubrevolante y las alfombras para un polo 2021? y las fundas tambien")
-    r = a.responder("voy al taller")
-    dicho = " ".join(g.texto for g in r.globos)
+    # 29/12 (recorrido de fundas): en el taller primero ve las dos fundas; cuando elige, sale la
+    # cotización de todo lo que había pedido, sin pasar por el modelo.
+    opciones = a.responder("voy al taller")
+    r = a.responder("las fundas a medida")
+    # (antes de la cotización va, como siempre, el material de la alfombra y del cubrevolante)
+    assert r.error is None and r.globos[-1].tipo == "cotizacion" and "texto" not in [g.tipo for g in r.globos]
+    dicho = " ".join(g.texto for g in [*opciones.globos, *r.globos])
     assert "$406.040" in dicho and "humano" not in a.sesion.etiquetas
     for interno in ("Opción publicada", "ambigua", "variante", "Hachback", "Polo track +2018"):
         assert interno not in dicho
@@ -526,11 +539,12 @@ def test_dos_consultas_distintas_en_el_mismo_turno_no_dan_texto_de_sistema(dicie
     # efectivo y cuotas en el mismo turno y salió «No pude confirmar el envío de la cotización…».
     en_efectivo = {**FUNDAS_GOL, "metodo_pago": "efectivo"}
     en_cuotas = {**FUNDAS_GOL, "metodo_pago": "cuotas"}
-    a, _ = agente([AIMessage(PREGUNTA_MODALIDAD), llamada("buscar_precio", "pedido", FUNDAS_GOL), AIMessage(""),
+    a, _ = agente([llamada("buscar_precio", "pedido", FUNDAS_GOL), AIMessage(""),
                    llamada("buscar_precio", "pedido", en_efectivo), llamada("buscar_precio", "pedido", en_cuotas, "t2"),
                    AIMessage("")])
     a.responder("hola, precio de fundas para un gol trend")
-    a.responder("en el taller")
+    a.responder("en el taller")  # 29/12: primero ve las dos fundas…
+    assert any(g.tipo == "cotizacion" for g in a.responder("la primera").globos)  # …elige y sale la cotización
     r = a.responder("que diferencia hay entre pagar por transferencia, efectivo o las cuotas?")
     assert r.error is None and "humano" not in a.sesion.etiquetas
     assert [(g.tipo, g.texto) for g in r.globos] == [("cotizacion", (
@@ -593,7 +607,7 @@ def test_el_taller_dicho_en_el_primer_mensaje_vale_si_el_modelo_lee_lo_mismo(dic
     a, _ = agente([llamada("buscar_precio", "pedido", {**FUNDAS_GOL, "modalidad": "caba"}), AIMessage("")])
     r = a.responder("hola fundas para gol trend, las coloco ahi")
     assert r.detalle["modalidad_leida_por_el_modelo"] == "caba"
-    assert any(g.tipo == "cotizacion" and "$330.000" in g.texto for g in r.globos)
+    assert _le_muestra_las_dos_fundas(r)  # 29/12: con el taller, las dos fundas; después se cotiza
     assert a.responder("y cuanto tardan?").detalle["modalidad"] == "caba"
 
 
@@ -614,12 +628,15 @@ def test_quien_ya_tenia_las_fundas_a_medida_cotizadas_y_elige_las_primeras_recib
     # VB3: cotizadas las fundas a medida, pidió comparar y contestó «me quedo con las primeras»: silencio.
     from test_f7_turno import COMPARATIVO
     comparar = llamada("enviar_multimedia", "solicitudes", COMPARATIVO)
-    a, modelo = agente([AIMessage(PREGUNTA_MODALIDAD), llamada("buscar_precio", "pedido", FUNDAS_GOL), AIMessage(""),
+    a, modelo = agente([llamada("buscar_precio", "pedido", FUNDAS_GOL), AIMessage(""),
                         comparar, AIMessage(PREGUNTA_DE_COMPARACION)])
     a.responder("hola fundas para un gol trend")
-    assert any(g.tipo == "cotizacion" for g in a.responder("envio a salta").globos)
+    # 29/12 (recorrido de fundas): con envío y un vehículo que figura en tipo tapizado, primero ve las
+    # dos fundas con el video comparativo. Elige la primera y sale la cotización, sin el modelo.
+    assert piezas(a.responder("envio a salta")) == ["MP01"]
+    assert any(g.tipo == "cotizacion" for g in a.responder("la primera").globos)
     r = a.responder("y las tipo tapizado como son? que diferencia hay con estas?")
-    assert PREGUNTA_DE_COMPARACION in textos(r) and piezas(r) == ["MP01"]
+    assert PREGUNTA_DE_COMPARACION in textos(r)
     llamadas = len(modelo.entradas)
     r = a.responder("me quedo con las primeras")
     assert r.error is None and len(modelo.entradas) == llamadas, "no pasa por el modelo"

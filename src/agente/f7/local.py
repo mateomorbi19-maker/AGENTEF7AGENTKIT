@@ -145,6 +145,35 @@ class ContextoTurno:
     # 25/12 (Mateo): «Quiero información ¿Puedo chatear con alguien?» no es pedir una persona. Si el
     # modelo igual pide el pase por «persona», no se hace.
     no_pidio_persona: bool = False
+    # 29/12 (Mateo): el recorrido de fundas (ver fundas.py). Lo prende el turno; apagado, las
+    # herramientas se comportan como siempre.
+    recorrido_de_fundas: bool = False
+    # Lo que buscar_precio dejó para mostrar al final del turno en vez de cotizar: las dos opciones,
+    # solo las fundas a medida o la pregunta del año ({"paso", "pedido", "pregunta"}).
+    paso_de_fundas: dict | None = None
+    # Si el cliente pidió ver fotos o videos en este mensaje (o tiene un pedido de material pendiente).
+    # Si no, el video de fundas que el modelo mande por su cuenta no sale: lo muestra el recorrido.
+    pidio_material: bool = True
+    # …y si en este turno se frenó un video así (lo anota la herramienta, lo lee el turno).
+    video_frenado: bool = False
+    # 29/12 (Mateo): el cliente está contestando «Quisieras elegir el diseño y color o simplemente
+    # saber su valor ?». En ese paso va el catálogo de WhatsApp en lugar de las fotos de los diseños
+    # y la carta de colores: si el modelo las pide, no salen…
+    catalogo_por_fotos: bool = False
+    # …y queda anotado para que el turno pase el catálogo (lo anota la herramienta, lo lee el turno).
+    fotos_frenadas: bool = False
+    # El cliente dijo que no quiere o no puede ver el material («no me lo mandes», «ya lo vi», «videos
+    # no puedo ver»). El recorrido no le muestra las opciones con su video: se cotiza lo que pidió.
+    no_quiere_material: bool = False
+    # Prueba del 29/12: el cliente busca fundas, todavía no eligió envío o taller y el mensaje solo
+    # pide el precio. Eso no es motivo para pasar la conversación a Candela…
+    solo_pide_precio_de_fundas: bool = False
+    # …y el pase por «revision_especial» que no corresponde se frena (lo anota la herramienta). Si el
+    # modelo insiste, pasa solo si el cliente contó algo de sus butacas o preguntó otra cosa.
+    pase_frenado: bool = False
+    # La frase que toca si el cliente pide el precio de las fundas sin haber elegido envío o taller
+    # («Necesitaría saber si es para colocar en CABA…»). Va en lugar de la pregunta de modalidad.
+    insistencia: str | None = None
 
     @property
     def account_id(self) -> int:

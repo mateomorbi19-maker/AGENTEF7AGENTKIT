@@ -29,6 +29,7 @@ vuelven a salir todos.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import re
@@ -39,7 +40,7 @@ from typing import Callable
 from ..local import ContextoTurno
 from . import planilla, promo
 from .descripcion import DESCRIPCION_BUSCAR_PRECIO, DESCRIPCION_PEDIDO_BUSCAR_PRECIO
-from .motor import (PREGUNTA_MODELO, _rx, clave_opcion, cotizar, es_entero_seguro, js_trim, normal, normalizar_entrada,
+from .motor import (PREGUNTA_MODELO, PRODUCTOS, _rx, clave_opcion, cotizar, es_entero_seguro, js_trim, normal, normalizar_entrada,
                     solo_taller, trabajo_sin_butacas)
 from .salida_agente import derivar_en_vez_de_repetir, opciones_ofrecidas, resumir_para_agente
 from .vehiculos import cabina_dicha, cabinas_nombradas
@@ -411,16 +412,35 @@ def ejecutar(pedido, contexto: ContextoTurno, *,
         return resultado
 
 
-def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None = None) -> dict:
-    inicio = time.monotonic()
-    sesion = contexto.sesion
-    # Ronda del 14/12 (A3), decisión de Mateo: el cliente eligió envío o taller a su manera y el
-    # código no lo reconoció. Si está contestando esa pregunta, vale la modalidad que leyó el modelo.
+def aceptar_modalidad_del_modelo(pedido, contexto: ContextoTurno) -> None:
+    """Ronda del 14/12 (A3), decisión de Mateo: el cliente eligió envío o taller a su manera y el
+    código no lo reconoció. Si está contestando esa pregunta, vale la modalidad que leyó el modelo."""
     if (contexto.modalidad_confirmada not in ("caba", "envio")
             and getattr(contexto, "acepta_modalidad_del_modelo", False)
             and isinstance(pedido, dict) and pedido.get("modalidad") in ("caba", "envio")
             and getattr(contexto, "modalidad_que_debe_coincidir", None) in (None, pedido["modalidad"])):
         contexto.modalidad_confirmada = pedido["modalidad"]
+
+
+def en_seco(pedido, contexto: ContextoTurno, *,
+            leer_hojas: Callable[[list[str]], list[dict]] | None = None) -> dict | None:
+    """Lo que daría esa consulta, sin mandarle nada al cliente y sin anotar nada.
+
+    29/12 (recorrido de fundas, pedido de Mateo): antes de cotizar hay que saber si el vehículo
+    figura en fundas a medida y en tipo tapizado, para decidir qué opciones se le muestran. Devuelve
+    el resultado completo del motor (los ítems con su estado y su motivo), o None si no se pudo consultar.
+    """
+    try:
+        simulado = dataclasses.replace(contexto, modo="simular")
+        return _ejecutar(pedido, simulado, leer_hojas or planilla.leer_hojas, _memoria(contexto))
+    except Exception:  # una consulta en seco no puede romper el turno
+        return None
+
+
+def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None = None) -> dict:
+    inicio = time.monotonic()
+    sesion = contexto.sesion
+    aceptar_modalidad_del_modelo(pedido, contexto)
     raw = {"pedido": pedido, "account_id": contexto.account_id, "conversation_id": contexto.conversation_id,
            "solicitud_id": contexto.solicitud_id("precios-v1"), "modo": contexto.modo,
            "modalidad_confirmada": contexto.modalidad_confirmada, "context_guard": True}
@@ -441,7 +461,12 @@ def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None 
 
     # «Leer metadata Sheets», «Preparar rangos oficiales», «Leer precios oficiales» (PR3).
     try:
-        sheets = leer_hojas(n["hojas"])
+        # 29/12: con el tipo tapizado se lee también la hoja de fundas a medida, que tiene casi todos los
+        # autos y dice de qué vehículo habla el cliente (ver del_mismo_vehiculo en motor.py).
+        hojas = list(n["hojas"])
+        if PRODUCTOS["tipo tapizado"] in hojas and PRODUCTOS["fundas"] not in hojas:
+            hojas.append(PRODUCTOS["fundas"])
+        sheets = leer_hojas(hojas)
         # Corrección del 20/11 (campaña de pruebas): el motor recibe las opciones ya ofrecidas.
         # 1/12: hasta el 31/12 el juego completo de fundas y tipo tapizado va con los textos de la promo.
         # 8/12: el vehículo se nombra como lo escribió el cliente en sus mensajes.

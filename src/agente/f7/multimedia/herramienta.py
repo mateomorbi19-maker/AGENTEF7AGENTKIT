@@ -328,6 +328,37 @@ def _fotos_que_faltan(producto, mandadas: set, catalogo: dict) -> dict | None:
     return None
 
 
+# 29/12 (Mateo): «en vez de enviar las fotos enviamos eso» (el catálogo de WhatsApp). En el paso del
+# recorrido de fundas donde el cliente elige el diseño y el color, las fotos de los diseños y la carta
+# de colores no salen aunque el modelo las pida: el turno pasa el catálogo, con su pregunta. Fuera de
+# ese paso no cambia nada.
+INDICACION_CATALOGO_POR_FOTOS = (
+    "Las fotos de los diseños y la carta de colores no se mandaron: para elegir el diseño y el color va en su "
+    "lugar el catálogo de WhatsApp. El link del catálogo y la pregunta que sigue ya salen solos al final de este "
+    "turno: no los escribas, no avises ni prometas fotos, no digas que no hay fotos y no reintentes. Si el "
+    "cliente preguntó además otra cosa concreta, respondé solo eso."
+)
+_CONTENIDOS_DEL_CATALOGO = ("disenos", "colores")
+
+
+def _regla_del_catalogo(solicitudes, contexto: ContextoTurno):
+    """Saca las fotos de los diseños y la carta de colores cuando en su lugar va el catálogo.
+
+    Devuelve las solicitudes que quedan y lo que se sacó. Corre después de `_regla_de_fotos`, que es
+    la que cambia «fotos de las fundas» por las fotos de los diseños.
+    """
+    if not getattr(contexto, "catalogo_por_fotos", False) or not isinstance(solicitudes, list):
+        return solicitudes, []
+    quedan, sacadas = [], []
+    for i, s in enumerate(solicitudes):
+        if (isinstance(s, dict) and s.get("producto") in _CON_FOTOS_DE_DISENOS
+                and s.get("contenido") in _CONTENIDOS_DEL_CATALOGO):
+            sacadas.append({"solicitud_indice": i, "pedido": s.get("contenido"), "enviado": "catalogo"})
+        else:
+            quedan.append(s)
+    return quedan, sacadas
+
+
 def _reenvio_permitido(solicitudes, contexto: ContextoTurno) -> bool:
     """¿Se puede mandar de nuevo lo que el cliente ya tiene?"""
     if not contexto.pidio_multimedia:
@@ -427,8 +458,12 @@ def _regla_de_tipo_tapizado(solicitudes, contexto: ContextoTurno):
     return nuevas, cambios
 
 
-def ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
-    """enviar_multimedia con las decisiones del 21/11 (ver `_regla_de_comparacion` y `_regla_de_fotos`)."""
+def ejecutar(solicitudes, contexto: ContextoTurno, sufijo: str = SUFIJO_SOLICITUD) -> dict:
+    """enviar_multimedia con las decisiones del 21/11 (ver `_regla_de_comparacion` y `_regla_de_fotos`).
+
+    `sufijo` (29/12): el material que manda el recorrido de fundas (fundas.py) va como otro pedido
+    del mismo turno, para que no choque con el que haya hecho el modelo.
+    """
     try:
         solicitudes, por_tipo_tapizado = _regla_de_tipo_tapizado(solicitudes, contexto)
     except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
@@ -441,9 +476,18 @@ def ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
         solicitudes, cambios, indicacion = _regla_de_fotos(solicitudes, contexto, cargar_catalogo())
     except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
         cambios, indicacion = [], None
-    cambios = por_tipo_tapizado + sin_comparar + cambios
+    try:
+        solicitudes, por_catalogo = _regla_del_catalogo(solicitudes, contexto)
+    except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
+        por_catalogo = []
+    if por_catalogo:
+        contexto.fotos_frenadas = True
+        indicacion = INDICACION_CATALOGO_POR_FOTOS  # en lugar de «se le mandaron las fotos de diseños»
+    cambios = por_tipo_tapizado + sin_comparar + cambios + por_catalogo
     indicacion = " ".join(i for i in (indicacion_fundas, indicacion) if i) or None
-    resultado = _ejecutar(solicitudes, contexto)
+    if por_catalogo and solicitudes == []:
+        return {"estado": "sin_envio", "sustituciones": cambios, "indicacion": indicacion}
+    resultado = _ejecutar(solicitudes, contexto, sufijo)
     if isinstance(resultado, dict) and "error" not in resultado:
         if cambios:
             resultado = {**resultado, "sustituciones": cambios}
@@ -452,7 +496,7 @@ def ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
     return resultado
 
 
-def _ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
+def _ejecutar(solicitudes, contexto: ContextoTurno, sufijo: str = SUFIJO_SOLICITUD) -> dict:
     """Ejecuta enviar_multimedia con el argumento del modelo y el contexto del turno.
 
     Devuelve el objeto que hoy devuelve el subflujo al modelo. Si el principal
@@ -472,7 +516,7 @@ def _ejecutar(solicitudes, contexto: ContextoTurno) -> dict:
             "solicitudes": solicitudes,
             "account_id": contexto.account_id,
             "conversation_id": conversacion,
-            "solicitud_id": contexto.solicitud_id(SUFIJO_SOLICITUD),
+            "solicitud_id": contexto.solicitud_id(sufijo),
             "modo": contexto.modo,
         }
         inicio = time.monotonic()

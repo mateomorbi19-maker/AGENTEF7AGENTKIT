@@ -68,10 +68,21 @@ def test_las_descripciones_parten_del_export_y_suman_las_decisiones_del_21_11():
     assert herramienta.ARGUMENTO == "solicitudes"
 
 
-def test_catalogo_igual_a_la_referencia():
+def test_catalogo_igual_a_la_referencia_salvo_el_video_nuevo_de_fundas():
+    # 29/12 (Mateo): el video de fundas a medida es otro, y reemplaza al viejo en todos lados. Lo demás
+    # sigue igual al catálogo que usaba n8n.
     referencia = json.loads((RAIZ / "referencia-f7/logica/multimedia/catalogo.json").read_text(encoding="utf-8"))
-    assert CATALOGO == referencia
-    assert CATALOGO["version"] == "2026-11-04.1"
+
+    def sin_mp02(catalogo):
+        return {**catalogo, "version": None, "assets": [a for a in catalogo["assets"] if a["id"] != "MP02"]}
+
+    assert sin_mp02(CATALOGO) == sin_mp02(referencia)
+    assert [a["id"] for a in CATALOGO["assets"]] == [a["id"] for a in referencia["assets"]]
+    nuevo = next(a for a in CATALOGO["assets"] if a["id"] == "MP02")
+    viejo = next(a for a in referencia["assets"] if a["id"] == "MP02")
+    assert {campo for campo in nuevo if nuevo[campo] != viejo.get(campo)} == {
+        "version", "fuente", "nombre_archivo", "sha256", "bytes"}
+    assert referencia["version"] == "2026-11-04.1" and CATALOGO["version"] == "2026-12-29.1"
     assert len(CATALOGO["assets"]) == 14 and len(CATALOGO["rutas"]) == 22
 
 
@@ -244,7 +255,7 @@ def test_misma_solicitud_sale_omitido_y_turno_nuevo_vuelve_a_mandar():
     r = herramienta.ejecutar([pres("fundas")], ctx)
     assert len(ctx.sesion.salientes) == 1
     assert r["estado"] == "omitido" and r["ok"] is True
-    assert r["omitidos"] == [{"asset_id": "MP02", "version": "2026-11-04.1", "estado": "omitido",
+    assert r["omitidos"] == [{"asset_id": "MP02", "version": "2026-12-29.1", "estado": "omitido",
                               "motivo": "ya_aceptado_en_esta_solicitud", "chatwoot_message_id": primer_id,
                               "solicitud_indices": [0]}]
     # Misma solicitud_id con otro pedido: se rechaza entero.

@@ -90,6 +90,7 @@ import re
 import unicodedata
 
 from .precios.herramienta import PREGUNTA_MODALIDAD, PREGUNTA_MODELO
+from .textos import INSISTE_1, INSISTE_2
 
 MOTIVO_DERIVACION_CONTROL = "revision_especial"
 
@@ -673,6 +674,32 @@ def _anuncia_material_enviado(oracion: str) -> bool:
     return any(p.fullmatch(frase) for p in _RE_ANUNCIO_MATERIAL)
 
 
+# 29/12: el modelo quiso mandar un video que el cliente no pidió, y no salió (recorrido de fundas).
+# Tampoco sale la oración que lo anuncia o lo promete: «Te mando un video para que veas cómo quedan».
+_RE_NOMBRA_MATERIAL = re.compile(r"\b(?:videos?|fotos?|imagen(?:es)?|material)\b", _A)
+_RE_PROMETE_MATERIAL = re.compile(
+    r"\b(?:te|les?) (?:(?:lo|la|los|las) )?(?:mando|envio|paso|muestro|dejo|comparto|adjunto|mande|envie|pase|deje)\b"
+    r"|\b(?:voy|vamos) a (?:mandar|enviar|pasar|mostrar|compartir)"
+    r"|\b(?:aca|ahi) (?:te )?(?:va|van|tenes|mando|dejo|envio)\b"
+    r"|\b(?:mira|fijate|podes ver|vas a ver|te va a llegar)\b", _A)
+
+
+def anuncia_material(oracion: str) -> bool:
+    """La oración avisa que mandó, o promete, un video o unas fotos («Ya te mandé el video», «Te mando un video…»)."""
+    if not isinstance(oracion, str):
+        return False
+    llana = _normalizar_faq(oracion)
+    return _anuncia_material_enviado(llana) or bool(
+        _RE_NOMBRA_MATERIAL.search(llana) and _RE_PROMETE_MATERIAL.search(llana))
+
+
+def es_frase_de_insistencia(oracion: str) -> bool:
+    """29/12 (Mateo): las dos frases para quien pide el precio sin elegir envío o taller. Son del
+    guion y salen como están: no se cambian por la pregunta de modalidad."""
+    plana = _plano(oracion)
+    return any(_plano(frase) in plana for frase in (INSISTE_1, INSISTE_2))
+
+
 def _es_pregunta_de_modalidad(oraciones: list, i: int) -> bool:
     """La oración i pide elegir entre envío y taller (la literal del guion o una reformulada)."""
     n = oraciones[i]
@@ -738,6 +765,32 @@ def frases_tal_cual(texto: str, frases) -> str:
     for frase in frases or ():
         cuerpo = _patron_tal_cual(frase).sub(lambda m, f=frase: f, cuerpo)
     return cuerpo + resto
+
+
+def con_la_insistencia(texto: str, frase: str) -> str:
+    """El texto con `frase` en el lugar de la pregunta de envío o taller.
+
+    29/12 (Mateo): el cliente pide el precio de las fundas sin haber elegido envío o taller. Ahí no
+    va otra vez la pregunta de modalidad: va la frase de insistencia que toca (`frase`). Si el modelo
+    escribió la otra frase de insistencia, queda la que toca; si no escribió ninguna ni la pregunta
+    de modalidad, la frase se agrega al final. No pasa la marca del registro interno de cotización.
+    """
+    if not isinstance(texto, str) or not frase:
+        return texto
+    corte = texto.find(MARCA_MEMORIA)
+    cuerpo, resto = (texto, "") if corte < 0 else (texto[:corte], texto[corte:])
+    final = cuerpo[len(cuerpo.rstrip()):]
+    cuerpo, puesta = cuerpo.rstrip(), False
+    for otra in (INSISTE_1, INSISTE_2):
+        patron = _patron_tal_cual(otra)
+        if patron.search(cuerpo):
+            cuerpo, puesta = patron.sub(lambda m: frase, cuerpo), True
+    if _RE_MODALIDAD_LITERAL.search(cuerpo):
+        cuerpo = _RE_MODALIDAD_LITERAL.sub(lambda m: "" if puesta else frase, cuerpo, count=1)
+        cuerpo, puesta = _RE_MODALIDAD_LITERAL.sub("", cuerpo).strip(), True
+    if not puesta:
+        cuerpo = (cuerpo + "\n\n" + frase).strip()
+    return cuerpo + ((final or "\n\n") + resto if resto else "")
 
 
 # Decisión de Mateo del 21/11: no se dice «No tengo fotos».
@@ -901,6 +954,71 @@ def sin_descuento_por_transferencia(texto: str) -> str:
 # Prueba del 17/12 (P4): «El tema del logo lo confirma Candela, que ve factibilidad e inclusión con vos».
 # Son palabras de las instrucciones, no para el cliente (D2 del 14/12: nada de lenguaje interno).
 _RE_JERGA = re.compile(r",?\s*(?:que|quien|ya que|porque)\s[^.?!,\n]*\b(?:factibilidad|inclusi[oó]n)\b[^.?!\n]*", re.I)
+
+
+# Prueba como cliente real del 29/12: «Hay modelo (Hilux) pero falta la modalidad. Corresponde la
+# pregunta de modalidad tal cual.» le llegó al cliente antes de la pregunta de envío o taller. Son
+# notas que el modelo escribe para sí, con las palabras de las instrucciones. Una pregunta no cuenta:
+# de esas se ocupan los demás filtros.
+_RE_NOTA_INTERNA = re.compile(
+    r"\bmodalidad\b|\b(?:pregunta|frase)\b[^.?!\n]*\btal cual\b"
+    r"|\bpregunto (?:solo|solamente|unicamente)\b|\bsolo pregunto\b"
+    r"|\bcorresponde (?:la pregunta|preguntar|hacer|pedir|el paso)\b"
+    r"|\b(?:buscar[_ ]precio|derivar[_ ]humano|enviar[_ ]multimedia|continuacion[_ ]obligatoria|requiere[_ ]aclaracion)\b"
+    r"|\bel cliente (?:ya|no|todavia|pidio|pide|dijo|dice|quiere|eligio|elige|pregunto|pregunta|nombro|nombra|busca)\b"
+    r"|\b(?:pregunta|frase) del paso\b|\bpaso \d\b|\bel guion\b|\bel flujo\b|\bherramientas?\b"
+    r"|\bmodelo conocido\b"
+    # Ronda corta del 29/12: preguntó el vehículo, se dio cuenta y siguió («Perdón, ya me dijiste el
+    # modelo. Seguimos: Hacemos envios…»).
+    r"|\bya me (?:lo )?(?:habias )?(?:dijiste|dicho|contaste|pasaste|nombraste|diste)\b[^.?!\n]*"
+    r"\b(?:modelo|vehiculo|auto|que es|que tenes)\b",
+    _A,
+)
+_RE_SEGUIMOS = re.compile(r"(?mi)(?:^[ \t]*|(?<=[.!?] ))(?:seguimos|sigamos|continuemos|continuamos)[ \t]*[:.,][ \t]*")
+
+
+def sin_notas_internas(texto: str) -> str:
+    """Saca las oraciones que el modelo escribe para sí: nombran la modalidad, un paso, una herramienta…"""
+    def sobra(oracion, i, todas) -> bool:
+        return "?" not in oracion and bool(_RE_NOTA_INTERNA.search(_plano(oracion)))
+
+    if isinstance(texto, str):
+        texto = _RE_SEGUIMOS.sub("", texto)
+    return _sin_oraciones(texto, sobra)
+
+
+_RE_PREGUNTA_PEGADA = re.compile(r"\?(?=[A-ZÁÉÍÓÚÑ¿])")
+
+
+def preguntas_despegadas(texto: str) -> str:
+    """Separa la oración que el modelo pegó a una pregunta («…renovar?Hacemos envios…»).
+
+    Solo delante de una mayúscula: el «?» de un link («…?g_st=ipc») no se toca.
+    """
+    return _RE_PREGUNTA_PEGADA.sub("? ", texto) if isinstance(texto, str) else texto
+
+
+def sin_pregunta_del_vehiculo_de_mas(texto: str, contesta_algo: bool = False) -> str:
+    """Si el modelo pregunta el vehículo y también envío o taller, queda la de envío o taller.
+
+    Prueba del 29/12: a «hola cuanto salen las fundas para un etios» el modelo contestó con las dos
+    preguntas juntas. Va un dato por mensaje, y el vehículo ya estaba dicho.
+    Ronda corta del mismo día: entre las dos se corrige a sí mismo («Perdón, ya me dijiste que es un
+    Chery Tiggo. Sigo con lo que falta:»). Lo que quede en el medio tampoco sale, salvo que el cliente
+    haya preguntado otra cosa (`contesta_algo`): puede ser la respuesta.
+    """
+    if not isinstance(texto, str) or _PREGUNTA_MODALIDAD_PLANA not in _plano(texto):
+        return texto
+
+    def sobra(oracion, i, todas) -> bool:
+        if oracion.strip() == PREGUNTA_MODELO:
+            return True
+        if contesta_algo or not any(o.strip() == PREGUNTA_MODELO for o in todas[:i]):
+            return False
+        return any(_PREGUNTA_MODALIDAD_PLANA in _plano(o) for o in todas[i + 1:]) and not _plano(oracion).startswith(
+            "hacemos envios a todo el pais")
+
+    return _sin_oraciones(texto, sobra)
 
 
 def sin_jerga(texto: str) -> str:
@@ -1154,7 +1272,8 @@ def corregir_frases(texto: str) -> str:
     if not _RE_MODALIDAD_LITERAL.search(texto):
         puesta, i, ultima = False, 0, -1
         while i < len(piezas):
-            if piezas[i] is None or not _es_pregunta_de_modalidad(oraciones, i):
+            if (piezas[i] is None or es_frase_de_insistencia(piezas[i])
+                    or not _es_pregunta_de_modalidad(oraciones, i)):
                 i += 1
                 continue
             desde = i
@@ -1286,8 +1405,12 @@ _RE_PRECIO_DEL_CLIENTE = re.compile(
 )
 
 
-def _pregunto_otra_cosa(texto_cliente) -> bool:
-    """El cliente preguntó o pidió algo además del precio (colocación, demora, logo, fotos…)."""
+def _pregunto_otra_cosa(texto_cliente, ademas: re.Pattern | None = None) -> bool:
+    """El cliente preguntó o pidió algo además del precio (colocación, demora, logo, fotos…).
+
+    `ademas` (29/12, recorrido de fundas): otro tema que tampoco cuenta como «otra cosa». A «Quisieras
+    elegir el diseño y color o simplemente saber su valor ?», «mostrame los diseños» es la respuesta.
+    """
     if not isinstance(texto_cliente, str):
         return False
     plano = "".join(
@@ -1304,7 +1427,8 @@ def _pregunto_otra_cosa(texto_cliente) -> bool:
                 or "¿" in clausula
                 or bool(_RE_PIDE_O_PREGUNTA.search(clausula))
             )
-            if pregunta and not _RE_PRECIO_DEL_CLIENTE.search(clausula):
+            if (pregunta and not _RE_PRECIO_DEL_CLIENTE.search(clausula)
+                    and not (ademas is not None and ademas.search(clausula))):
                 return True
     return False
 

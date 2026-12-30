@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-04.1",
+  "version": "2026-12-29.1",
   "descripcion": "Selección operativa de medios F7; el envío no implica disponibilidad para un vehículo. Las láminas genéricas se comparten por rutas de configuración. Los archivos pendientes de carga permanecen deshabilitados.",
   "assets": [
     {
@@ -24,22 +24,22 @@
     },
     {
       "id": "MP02",
-      "version": "2026-11-04.1",
+      "version": "2026-12-29.1",
       "habilitado": true,
       "productos_visibles": [
         "fundas"
       ],
       "formato": "video",
       "fuente": {
-        "tipo": "drive",
-        "id": "1BBM7fXW6M6nXF7N0FXEDALvUrsOm8Gm6"
+        "tipo": "local",
+        "id": "MP02-fundas-a-medida-2026-12"
       },
       "orden": 20,
       "titulo": "Presentación de fundas a medida",
-      "nombre_archivo": "MP02-presentacion-fundas-a-medida-messenger.mp4",
+      "nombre_archivo": "MP02-fundas-a-medida-2026-12.mp4",
       "mime": "video/mp4",
-      "sha256": "1c383aa1856c1a4487d42066053533538df1e588096009287376cefdbed5108a",
-      "bytes": 4268880
+      "sha256": "335654bd1e516f2b2c24c5d4e4d64b6ac8b6af1f04eb4386d12b2ceaf30210e8",
+      "bytes": 5568640
     },
     {
       "id": "MP04",

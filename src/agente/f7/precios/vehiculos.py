@@ -479,6 +479,18 @@ def nombra_la_cabeza(modelo, rotulo, marca_seccion=None) -> bool:
     return 0 in _alinear(consulta, info["modelo"])[1]
 
 
+def agrega_al_nombre(modelo, rotulo, marca_seccion=None) -> bool:
+    """¿La fila trae en el nombre algo que el cliente no escribió tal cual? («GOL TREND» para «gol»).
+
+    A diferencia de `sobrantes`, no perdona los parecidos: «SURAN» para «sharan» también cuenta. Es
+    la señal de que la fila puede ser de otro vehículo (ver `del_mismo_vehiculo` en motor.py).
+    """
+    info = _fila(str(rotulo or ""), marca_seccion, True)
+    dichas = {unida for unida, _ in _unidades(tokens(modelo))}
+    escritas = {j for unida, idx in _unidades(info["modelo"]) if unida in dichas for j in idx}
+    return len(escritas) < len(info["modelo"])
+
+
 def _unidades(lista: list[str]) -> list[tuple[str, tuple[int, ...]]]:
     """Cada palabra sola y las uniones de 2 y 3 seguidas (t cross = tcross, eco sport = ecosport).
 
@@ -672,6 +684,14 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
             continue  # «rav 4» no es «SW4» solo porque coincide el 4
         faltan = [consulta[i] for i in range(len(consulta)) if i not in encontradas]
         sobran = [info["modelo"][j] for j in range(len(info["modelo"])) if j not in explicadas]
+        # 29/12: un número de una cifra solo tampoco alcanza, si la fila trae un nombre que el cliente no
+        # dijo. «mg 3» tomaba el precio del «FOCUS 3» y «mg 5», el del «St4/5/6»: la hoja no conoce la
+        # palabra «mg», se descarta más arriba y quedaba el número. Con la marca de la fila sí vale
+        # («chery 5» es el Tiggo 5).
+        if (all(consulta[i].isdigit() and len(consulta[i]) == 1 for i in encontradas)
+                and not (marca and marca == info["marca"])
+                and any(not s.isdigit() or len(s) > 2 for s in sobran)):
+            continue
         # Números o letras sueltas distintos de los dos lados: es otro modelo
         # (Tiggo 5 no es Tiggo 7; Clase C no es Clase A). Un año no cuenta.
         if any(_clase(f) != "palabra" and not _puede_ser_ano(f, hay_otras)
@@ -766,12 +786,13 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
                 for j, s in enumerate(modelo) if j not in explicadas)
 
         marcas = {r["marca"] for r in filas_halladas}
-        if (not con_la_ultima or not las_demas or len(marcas) != 1 or None in marcas
+        if (not con_la_ultima or not las_demas or None in marcas
                 or not all(r["seguro"] for r in filas_halladas)
                 or dichas_por(con_la_ultima) & dichas_por(las_demas)
                 or dichas_por(con_la_ultima) | dichas_por(las_demas) != set(letras)):
             return []
-        del_ultimo = [r["indice"] for r in con_la_ultima if sin_nada_de_mas(r)][:12]
+        # Dos modelos nombrados juntos son el de la última palabra solo si son de la misma marca.
+        del_ultimo = [r["indice"] for r in con_la_ultima if sin_nada_de_mas(r)][:12] if len(marcas) == 1 else []
         if del_ultimo:
             return del_ultimo
         # Re-prueba del 15/12 (VE3): «Ford Fiesta Kinetic» ofrecía «Eco Kinectic o Fiesta o Fiesta
@@ -779,6 +800,9 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
         # la explica (ECO KINECTIC) arranca con un modelo que el cliente no dijo. El vehículo es el
         # que sí dijo (Fiesta) y, de sus filas, la que trae esa versión (FIESTA KINECT); si ninguna
         # la trae, las del modelo solo («Ka Kinetic» es el Ka).
+        # Prueba del 29/12 (T04): vale también entre marcas distintas, con dos resguardos (más abajo).
+        # «corsa clasic» ofrecía «Polo Clasic o Corsa - Corsa Wagon?»: «clasic» es la versión del
+        # POLO CLASIC, y el Polo no lo nombró nadie. Bien escrito («Corsa Classic») ya iba al Corsa.
         def cabeza_dicha(r) -> bool:
             return 0 in _alinear(consulta, infos[r["indice"]]["modelo"])[1]
 
@@ -794,6 +818,22 @@ def buscar(modelo: str, filas: list[dict], detalle: str | None = None) -> dict:
             return []
         familia = [r for r in las_demas if cabeza_dicha(r)]
         if not familia:
+            return []
+
+        def es_una_version(r) -> bool:
+            # La palabra que explica esa fila distingue variantes de su modelo: otra fila de la misma
+            # marca empieza igual y no la trae (POLO CLASIC junto a POLO TRACK). En «Grand vitara» o
+            # «Daily / eDaily» esa palabra es el nombre de otro vehículo.
+            propia = infos[r["indice"]]
+            suyas = {_colapsar(propia["modelo"][j]) for j in _alinear(consulta, propia["modelo"])[1]}
+            return any(otra is not propia and otra["modelo"] and otra["marca"] == propia["marca"]
+                       and _colapsar(otra["modelo"][0]) == _colapsar(propia["modelo"][0])
+                       and not suyas & {_colapsar(t) for t in otra["modelo"]} for otra in infos)
+
+        # Entre marcas distintas sigue la lista si la palabra de más puede ser otro vehículo («gol y
+        # vitara») o si lo que nombró se parece a dos modelos distintos (Voyager y Voyage).
+        if len(marcas) != 1 and not (all(es_una_version(r) for r in con_la_ultima)
+                                     and len({r["explica"] for r in familia}) == 1):
             return []
 
         def trae_la_version(r) -> bool:
@@ -887,6 +927,48 @@ _RX_NOTAS_DEL_NOMBRE = re.compile(
     r"\([^()]*\)?|\b(?:19|20)\d{2}\s*/\s*\d{1,4}\b|\bgen(?:eraci[oó]n)?\s*\d+\b|\balternativas?\b.*", re.IGNORECASE)
 # Las palabras del nombre, como están escritas. «Argo - Cronos - Pulse» y «Hatch & Sedan» se separan.
 _RX_PALABRA_DEL_NOMBRE = re.compile(r"[^\s/&+,;]+")
+
+
+# Modelos que la planilla trae mal escritos (STEPWEEY, COMPAST, FARTBACK): así los escribe el cliente.
+_BIEN_ESCRITOS = {"stepway", "kinetic", "captur", "compass", "cherokee", "fastback", "trafic", "country", "celica",
+                  "lounge", "hrv", "camry"}
+# Modelos que también son una palabra común («una idea del precio», «qué clase de fundas», «para Santa Fe»).
+# Solos no alcanzan para saber que habla de un vehículo: hace falta la marca u otra palabra del modelo.
+_TAMBIEN_PALABRAS = {"idea", "linea", "punto", "clase", "super", "max", "cargo", "city", "mini", "eco", "fee", "fe",
+                     "mod", "borra", "pick", "santa", "rio", "sport", "cross", "grand", "trail", "track", "face", "stilo"}
+# Lo que vale solo pegado al vehículo («gol trend highline», «ranger doble cabina», «clio mio»).
+_PEGADAS = VERSIONES | {"cabina", "cabinas", "cab", "doble", "simple", "mio"}
+
+
+def solo_nombra_vehiculos(texto, filas: list[dict], permitidas) -> bool:
+    """¿Lo único que trae el texto, además de las palabras `permitidas`, son vehículos de la lista?
+
+    Los modelos tienen que estar escritos como en `filas` (o sonar igual): por parecido, «empresa» sería
+    un Impreza, «Salta» un Santa Fe y «moto» un Mito. Pegados al vehículo valen la versión, la cabina y
+    un número. Con una sola palabra que no se conozca, no.
+    """
+    lista = tokens(texto)
+    modelos = [_fila(str(f.get("modelo") or ""), f.get("marca"), True)["modelo"] for f in filas]
+    vocabulario = {u for modelo in modelos for u, _ in _unidades(modelo)}
+    hallados = [(u, idx) for u, idx in _unidades(lista)
+                if u in _BIEN_ESCRITOS or any(parecido(u, v) >= 0.93 for v in vocabulario)]
+    del_modelo = {i for _, idx in hallados for i in idx}
+    # «eco sport» y «t cross» son el modelo entero («santa fe» también es la ciudad).
+    juntas = {i for u, idx in hallados for i in idx if len(idx) > 1 and u != "santafe"}
+    marca = seguro = pegado = False
+    for i, t in enumerate(lista):
+        siguiente = lista[i + 1] if i + 1 < len(lista) else None
+        corto = t.isdigit() and len(t) <= 2
+        if i in del_modelo and t not in permitidas and not (corto and not pegado):
+            seguro = seguro or i in juntas or not (t in _TAMBIEN_PALABRAS or corto or _es_ano(t) or len(t) == 1)
+            pegado = True
+        elif _marca_de(t, siguiente):
+            marca = pegado = True
+        elif t in permitidas or _colapsar(t) in permitidas:
+            pegado = False
+        elif not (_es_ano(t) or pegado and t in _PEGADAS):
+            return False
+    return seguro or (marca and any(i in del_modelo and lista[i] not in permitidas for i in range(len(lista))))
 
 
 def palabras_dichas(textos) -> frozenset[str]:

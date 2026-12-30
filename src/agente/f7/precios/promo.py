@@ -172,7 +172,11 @@ def respuesta_a_la_pregunta(texto, cotizacion) -> str | None:
     plano = _plano(texto)
     if not plano or _RX_PREGUNTA_DE_PRECIO.search(plano):
         return None
-    if (_RX_DOS_PARTES.search(plano) and ("?" in texto or re.search(r"\b(?:como|se puede|puedo)\b", plano))
+    # 29/12: la cotización para el taller sigue cerrando con su pregunta después de la promo, pero
+    # «el restante en su colocación EN EFECTIVO» es de los textos de diciembre: fuera de la promo
+    # esa pregunta la contesta el modelo con el guion.
+    if (vigente() and _RX_DOS_PARTES.search(plano)
+            and ("?" in texto or re.search(r"\b(?:como|se puede|puedo)\b", plano))
             and not _RX_PREGUNTA_ALGO_MAS.search(plano)):
         return "dos_partes"
     if _RX_QUIERE_ENCARGAR.search(plano) and not _RX_NO_AVANZA.search(plano):

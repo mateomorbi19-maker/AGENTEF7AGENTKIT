@@ -172,3 +172,21 @@ def hojas_desde_xlsx(contenido: bytes, titulos: list[str]) -> list[dict]:
 def leer_hojas(titulos: list[str]) -> list[dict]:
     """Baja la planilla vigente ahora mismo y devuelve las hojas pedidas. Lanza ErrorPlanilla si falla."""
     return hojas_desde_xlsx(bajar_xlsx(planilla_vigente()), titulos)
+
+
+def lector_de_un_turno():
+    """Un lector como `leer_hojas` que baja la planilla una sola vez y la reusa.
+
+    29/12 (recorrido de fundas): en un mismo turno se consulta más de una vez (si el vehículo figura
+    en fundas a medida, si figura en tipo tapizado, y la cotización). Cada turno arma su lector, así
+    que los precios siguen saliendo de una planilla recién bajada. Si la bajada falla, la consulta
+    siguiente la intenta de nuevo.
+    """
+    bajada: list[bytes] = []
+
+    def leer(titulos: list[str]) -> list[dict]:
+        if not bajada:
+            bajada.append(bajar_xlsx(planilla_vigente()))
+        return hojas_desde_xlsx(bajada[0], titulos)
+
+    return leer

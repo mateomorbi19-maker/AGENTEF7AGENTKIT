@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .precios import planilla, promo
 from .precios.motor import trabajo_sin_butacas
+from .textos import CATALOGO_WHATSAPP, PREGUNTA_DISENOS, PREGUNTA_DOS_OPCIONES, PREGUNTA_SOLO_FUNDAS
 
 PROMPT_VERSION = "f7-brief-2026-11-05.v9.4-medios-pago-total"
 
@@ -692,6 +693,108 @@ def _fecha_valida(fecha: object) -> bool:
     return abs(total) <= 8_640_000_000_000_000
 
 
+# ---------------------------------------------------------------------------
+# 29/12 (pedido de Mateo): el recorrido de fundas (ver fundas.py). El flujo muestra las opciones
+# para el vehículo cuando el modelo llama buscar_precio; acá se le avisa al modelo en qué punto
+# está el cliente, para que no presente, no mande videos por su cuenta y no repita lo ya mostrado.
+# ---------------------------------------------------------------------------
+AVISO_RECORRIDO_DE_FUNDAS = "RECORRIDO DE FUNDAS"
+AVISO_DOS_OPCIONES_MOSTRADAS = "OPCIONES DE FUNDAS YA MOSTRADAS"
+AVISO_SOLO_FUNDAS_MOSTRADAS = "FUNDAS A MEDIDA YA MOSTRADAS"
+AVISO_DISENOS_MOSTRADOS = "DISEÑOS YA MOSTRADOS"
+AVISO_ANIO_PARA_LAS_FUNDAS = "AÑO PARA LAS FUNDAS"
+AVISO_INSISTE_CON_EL_PRECIO = "INSISTE CON EL PRECIO"
+_SIN_TAPIZADO_CON_ENVIO = (
+    " Por la lista de precios, con envío no hay fundas tipo tapizado para su vehículo: no las ofrezcas por tu "
+    "cuenta. Si las pide él, llamá buscar_precio con producto tipo tapizado y seguí su resultado."
+)
+
+
+ACCION_FINAL_FUNDAS_SIN_MODALIDAD = (
+    "Busca fundas y todavía no eligió envío o taller. Si en este mensaje lo eligió con sus palabras, buscar_precio "
+    "con producto fundas y esa modalidad. Si no lo eligió: sin herramientas (pedir el precio sin ese dato no es "
+    "motivo para derivar_humano), respondé solo la pregunta de modalidad del paso 3, tal cual, si ya dijo su "
+    "vehículo en este mensaje o antes; si nunca lo dijo, solo la pregunta del modelo del paso 3. Si además "
+    "preguntó otra cosa que el guion responde, respondela antes, en un párrafo aparte."
+)
+
+
+# …y con envío o taller ya elegido el modelo contestó solo «Si, hacemos envios a Salta y a todo el pais» y
+# después la frase de insistencia: la charla quedó trabada sin mostrarle las opciones.
+ACCION_FINAL_FUNDAS_CON_MODALIDAD = (
+    "Busca fundas y ya eligió {modalidad} (lo confirmó el flujo, aunque lo haya dicho como pregunta: no se lo "
+    "vuelvas a preguntar ni uses la frase de insistencia). Si ya dijo su vehículo, en este mensaje o antes, "
+    "buscar_precio AHORA con producto fundas y esa modalidad, omitiendo anio si falta: las opciones se las muestra "
+    "el flujo. Si nunca dijo su vehículo, respondé solo la pregunta del modelo del paso 3. Si además preguntó otra "
+    "cosa que el guion responde, respondela en un párrafo aparte."
+)
+
+
+def avisos_del_recorrido_de_fundas(entrada: dict, catalogo: str | None = None) -> list[str]:
+    """Los avisos del recorrido de fundas para este turno, sin el guion inicial.
+
+    entrada: fundas_sin_mostrar (busca fundas y todavía no se le mostraron las opciones),
+    paso_de_fundas (el último paso mostrado: dos, solo, disenos o anio), fundas_insiste (la frase
+    que toca si pide el precio sin haber elegido envío o taller) y modalidad_confirmada.
+    catalogo: el link del catálogo de WhatsApp del guion. Va en lugar de las fotos de los diseños
+    y la carta de colores cuando el cliente quiere elegir (Mateo, 29/12).
+    """
+    avisos = []
+    catalogo = catalogo or CATALOGO_WHATSAPP
+    con_envio = entrada.get("modalidad_confirmada") == "envio"
+    paso = entrada.get("paso_de_fundas")
+    if entrada.get("fundas_sin_mostrar") is True:
+        avisos.append(
+            f"{AVISO_RECORRIDO_DE_FUNDAS}: el cliente busca fundas y todavía no se le mostraron las opciones para su "
+            "vehículo. El orden es, de a un dato por mensaje: el modelo del vehículo si falta, con la pregunta del "
+            "modelo del paso 3; después, si falta, envío o taller, con la pregunta de modalidad del paso 3; y con los "
+            "dos datos, buscar_precio con producto fundas. Las opciones para su vehículo, con su video y su pregunta, "
+            "las muestra el flujo cuando llamás buscar_precio: no hagas ninguna presentación, no mandes videos que el "
+            "cliente no pidió y no preguntes vos cuál de las dos fundas quiere. Si el cliente ya dijo su vehículo, en "
+            "este mensaje o en uno anterior, no se lo vuelvas a preguntar."
+        )
+    elif paso == "dos":
+        avisos.append(
+            f"{AVISO_DOS_OPCIONES_MOSTRADAS}: al cliente ya se le mostraron las dos opciones (fundas a medida y fundas "
+            f"tipo tapizado) con el video comparativo y la pregunta «{PREGUNTA_DOS_OPCIONES}». No las muestres de "
+            "nuevo. Si elige una, llamá buscar_precio con ese producto (la primera es fundas; la segunda o la última, "
+            "tipo tapizado), sin mandar otro video; si pide el precio de las dos, buscar_precio con los dos productos "
+            "como comparacion. Si pregunta otra cosa, respondé eso."
+        )
+    elif paso == "solo":
+        avisos.append(
+            f"{AVISO_SOLO_FUNDAS_MOSTRADAS}: al cliente ya se le mostraron las fundas a medida con su video y la "
+            f"pregunta «{PREGUNTA_SOLO_FUNDAS}». No mandes otro video. Si quiere saber el valor, llamá buscar_precio "
+            "con producto fundas. Si quiere elegir el diseño y el color, en lugar de las fotos de los diseños y la "
+            f"carta de colores va el catálogo de WhatsApp: escribí solo el link, {catalogo}, y en otro párrafo solo "
+            f"esta pregunta, tal cual: «{PREGUNTA_DISENOS}»" + (_SIN_TAPIZADO_CON_ENVIO if con_envio else "")
+        )
+    elif paso == "disenos":
+        avisos.append(
+            f"{AVISO_DISENOS_MOSTRADOS}: al cliente ya se le pasó el catálogo de WhatsApp para elegir el diseño y el "
+            f"color de las fundas a medida ({catalogo}), con la pregunta «{PREGUNTA_DISENOS}». No lo repitas si no lo "
+            "pide. Si elige una opción o pide el valor, llamá buscar_precio con producto fundas: el diseño y el "
+            "color no cambian el precio." + (_SIN_TAPIZADO_CON_ENVIO if con_envio else "")
+        )
+    elif paso == "anio":
+        avisos.append(
+            f"{AVISO_ANIO_PARA_LAS_FUNDAS}: al cliente se le preguntó el año de su vehículo para saber qué fundas se le "
+            "pueden ofrecer con envío. Llamá buscar_precio con producto fundas, con el año si lo dijo y sin anio si no "
+            "lo sabe: las opciones para su vehículo las muestra el flujo. No mandes videos por tu cuenta ni le "
+            "preguntes otra cosa antes."
+        )
+    frase = entrada.get("fundas_insiste")
+    if isinstance(frase, str) and frase:
+        avisos.append(
+            f"{AVISO_INSISTE_CON_EL_PRECIO}: el cliente pide el precio de las fundas y todavía no dijo si es con envío "
+            "o para colocar en el taller. Sin ese dato no se cotiza, y no es motivo para pasar la conversación a una "
+            "persona. Si además preguntó otra cosa que el guion responde, respondela; y cerrá con esta frase, tal "
+            f"cual, en lugar de la pregunta de modalidad: «{frase}» Si en este mismo mensaje sí eligió envío o taller "
+            "con sus palabras, no uses la frase: llamá buscar_precio con esa modalidad."
+        )
+    return avisos
+
+
 def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: object, metadatos: dict | None = None) -> dict:
     """Arma el prompt del turno.
 
@@ -813,16 +916,19 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
         contexto += (
             f"\n- {AVISO_TIPO_TAPIZADO}: al cliente ya se le ofrecieron las fundas tipo tapizado (la funda completa "
             "de cuero, la segunda de las dos fundas) y las eligió. No hagas la pregunta del paso 1 bis ni vuelvas a "
-            "preguntar cuál quiere: seguí el recorrido de fundas tipo tapizado (su material si todavía no lo vio, "
-            "el modelo del vehículo si falta, la modalidad si falta y buscar_precio)."
+            "preguntar cuál quiere: seguí el recorrido de fundas tipo tapizado (el modelo del vehículo si falta, la "
+            "modalidad si falta y buscar_precio con producto tipo tapizado). Si ya recibió el video comparativo, "
+            "no le mandes otro video: va directo la cotización. Si todavía no vio ningún video de estas fundas, "
+            "antes va su material."
         )
     # Ronda del 14/12 (B3): después del video comparativo eligió «la primera».
     if entrada.get("fundas_a_medida_elegidas") is True:
         contexto += (
             "\n- FUNDAS A MEDIDA ELEGIDAS: al cliente se le mostraron las dos fundas y eligió la primera: son las "
             "fundas a medida. No hagas la pregunta del paso 1 bis ni vuelvas a preguntar cuál quiere: seguí el "
-            "recorrido de fundas a medida (el modelo del vehículo si falta, la presentación con su video, la "
-            "modalidad si falta y buscar_precio con producto fundas). No cotices tipo tapizado."
+            "recorrido de fundas a medida (el modelo del vehículo si falta, la modalidad si falta y buscar_precio "
+            "con producto fundas). Ya vio el video comparativo: no hagas ninguna presentación y no le mandes otro "
+            "video. No cotices tipo tapizado."
         )
     # Ronda del 14/12 (A3): el cliente contesta la pregunta de envío o taller y el código no reconoció cuál.
     if entrada.get("responde_modalidad") is True:
@@ -842,6 +948,17 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
             "buscar_precio con producto tipo tapizado). Lo que pregunte de estas fundas (plazos, garantía) es de "
             "tipo tapizado. No hagas la presentación de fundas a medida ni mandes su video, y no cotices fundas a medida."
         )
+    # 29/12 (Mateo): el recorrido de fundas. En qué punto está el cliente y qué sigue.
+    contexto += "".join(
+        "\n- " + aviso for aviso in avisos_del_recorrido_de_fundas(entrada, catalogo_del_guion(bloques)))
+    # Prueba como cliente real del 29/12: a «cuanto salen las fundas para onix?» el modelo volvía a preguntar
+    # el vehículo, hacía las dos preguntas juntas o pasaba a Candela. La acción final decía «buscar_precio
+    # AHORA» aunque faltara la modalidad: ahora dice qué pregunta toca.
+    if (entrada.get("fundas_sin_mostrar") is True and not entrada.get("fundas_insiste")
+            and fase in ("cotizacion", "seguimiento") and not frases and productos not in ("listar", "preguntar")):
+        elegida = {"envio": "envío", "caba": "colocación en el taller de CABA"}.get(entrada.get("modalidad_confirmada"))
+        accion_final = (ACCION_FINAL_FUNDAS_CON_MODALIDAD.format(modalidad=elegida) if elegida
+                        else ACCION_FINAL_FUNDAS_SIN_MODALIDAD)
     # Prueba del 17/12 (V2): con varios productos cotizados, «pasame los dos precios en efectivo y en
     # cuotas» recibió solo el último.
     if entrada.get("ya_cotizados"):

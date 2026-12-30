@@ -94,19 +94,28 @@ def cotizaciones(r):
 
 
 def con_fundas_cotizadas(*despues):
+    """Una conversación con las fundas a medida ya cotizadas, con envío.
+
+    29/12 (recorrido de fundas de Mateo): antes de cotizar se le muestran las opciones para su
+    vehículo. Elige las fundas a medida y la cotización sale sin pasar por el modelo.
+    """
     a, modelo = agente([precio(GOL), AIMessage(""), *despues])
     r = a.responder("fundas para gol trend, con envio")
+    assert r.error is None and cotizaciones(r) == []
+    r = a.responder("las fundas a medida")
     assert r.error is None and "$363.000" in cotizaciones(r)[0]
     return a, modelo
 
 
-def test_despues_de_la_presentacion_va_la_pregunta_de_envio_o_taller(diciembre):
+def test_si_el_modelo_solo_manda_el_video_el_cliente_recibe_la_pregunta_de_envio_o_taller(diciembre):
     # P5: «fundas para 208» recibió la presentación y el video, sin ninguna pregunta.
+    # 29/12 (recorrido de fundas de Mateo): la presentación y el video ya no van antes de la pregunta
+    # de envío o taller. Si el modelo manda el video por su cuenta no sale, y el cliente recibe la pregunta.
     video = llamada("enviar_multimedia", "solicitudes",
                     [{"producto": "fundas", "contenido": "presentacion", "formato": "video"}])
     a, _ = agente([video, AIMessage("Listo, ya te mandé el video de presentación.")])
     r = a.responder("fundas para gol trend")
-    assert piezas(r) == ["MP02"] and textos(r)[-2:] == MODALIDAD_EN_GLOBOS
+    assert piezas(r) == [] and textos(r) == MODALIDAD_EN_GLOBOS
     assert a.memoria[-1][1].endswith(PREGUNTA_MODALIDAD)
 
 

@@ -321,6 +321,7 @@ _R_TALLER = _c(
     r"|voy yo|vamos nosotros|me acerco|nos acercamos|acercarme|acercarnos|(?:prefiero|quiero|quisiera|puedo) ir"
     r"|(?:lo|la|los|las) llevo|llevo (?:el|la|mi) (?:auto|camioneta|vehiculo|coche)"
     r"|puest[oa]s?|(?:pongan|ponen) ustedes|la segunda|la ultima|segunda opcion)\b"
+    r"|\bvoy\Z"  # 29/12: «soy de capital, voy»
 )
 _R_ENVIO = _c(
     r"\b(?:envio|envios|envi\w+|mand\w+|correo|encomienda|andreani|domicilio|despach\w*|la primera|primera opcion)\b"
@@ -332,6 +333,7 @@ _R_OTRA_COSA = _c(
     r"|direccion|link)\b"
 )
 _R_VIVE = _c(r"\b(?:soy|somos|vivo|vivimos|estoy|estamos)\s+(?:de|en|por)\b")
+_R_PREGUNTA_COMO = _c(r"\b(?:como|cuando|cuant[oa]s?|donde|quien|cual)\b")
 _R_SI_INICIAL = _c(r"^si\s+")
 _R_SOLO_ACEPTA = _c(r"^(?:(?:si+|dale|ok|okey|bueno|listo|perfecto|genial|gracias|claro|buenisimo|joya)\s*)+\Z")
 
@@ -358,6 +360,10 @@ def respuesta_a_la_pregunta(texto: object) -> str | None:
         return None
     elegidas: set[str] = set()
     for f, es_pregunta in _trozos(texto):
+        if (es_pregunta and _C_MANDEN_LAS.search(f) and not _C_OTRA_COSA.search(f) and not _NEGACION.search(f)
+                and not _DUDA_DIRECTA.search(f) and not _R_TALLER.search(f) and not _R_PREGUNTA_COMO.search(f)):
+            elegidas.add("envio")  # 29/12: «me las podes mandar?» pide el envío; «hacen envios?» no elige
+            continue
         if es_pregunta or _NEGACION.search(f) or _DUDA_DIRECTA.search(f) or _CITA.search(f) or _R_VIVE.search(f):
             continue
         f = _R_SI_INICIAL.sub("", f)  # «sí lo coloco ahí» afirma; un «si» más adelante es una condición
@@ -379,6 +385,67 @@ def puede_ser_eleccion(texto: object) -> bool:
         return False
     return any(not (es_pregunta or _DUDA_DIRECTA.search(f) or _R_VIVE.search(f) or _R_SOLO_ACEPTA.search(f))
                for f, es_pregunta in _trozos(texto))
+
+
+# 29/12, barrido del recorrido de fundas: ya había elegido y pide lo otro a su manera. La primera
+# respuesta se lee bien, pero quien dijo «en el taller» y después «no puedo ir, me las mandas?» seguía
+# en el taller: se lo volvía a invitar o pasaba a Candela. Mateo: a quien va con envío «no se lo puede
+# invitar a pasar por el taller». Vale solo para cambiar una elección hecha; quien todavía no eligió y
+# pregunta por el envío sigue sin elegir (guion).
+_V_MANDAR = r"(?:mand|envi)(?:as?|an|es?|en|ar|arias?|arian)"
+_V_PODER = r"(?:(?:podes|podrias?|podrian|puedes?|pueden|vas a|van a)\s+)?"
+# «mandamelas», «podes mandarmelas?», «me las podes mandar?». «Las» son las fundas.
+_C_MANDEN_LAS = _c(r"\b(?:mand|envi)(?:a|e|en|ar)me(?:las)\b|\bme\s+las\s+" + _V_PODER + _V_MANDAR + r"\b")
+# «me la mandan?», «me lo mandas?» puede ser el video o la ubicación: hace falta que diga por qué o adónde.
+_C_MANDEN = _c(r"\b(?:mand|envi)(?:a|e|en|ar)me(?:l[oa]s?)\b|\bme\s+l[oa]s?\s+" + _V_PODER + _V_MANDAR + r"\b")
+_C_ADONDE = _c(r"\b(?:a mi casa|a domicilio|con envio|por (?:envio|correo|encomienda)|al interior)\b")
+_C_NO_PUEDE_IR = _c(
+    r"\bno\s+(?:puedo|podria|podre|voy a poder|llego a|alcanzo a|tengo (?:como|forma de|manera de))\s+"
+    r"(?:ir|llegar|pasar|acercarme|viajar|llevar(?:lo|la)?)\b"
+    r"|\bno\s+(?:soy|vivo|estoy)\s+(?:de|en|por)\s+(?:ahi|alla|aca|caba|capital|buenos aires|la zona)\b"
+    r"|\bqueda[ns]?\s+(?:muy\s+|re\s+|bastante\s+)?lejos\b"
+)
+# Lo que se manda por mensaje y no por envío.
+_C_OTRA_COSA = re.compile(_R_OTRA_COSA.pattern + "|" + _c(
+    r"\b(?:medidas|opciones|muestras?|datos|cbu|alias|cuenta|factura|comprobante|horarios?|ficha|lista|whatsapp|wsp|wpp"
+    r"|mail|email|correo electronico)\b").pattern, _A)
+_C_AL_TALLER = _c(
+    r"\bl[oa]s?\s+(?:coloco|colocamos|llevo|llevamos|instalo|pongo)\s+(?:ahi|alla|con ustedes)\b"
+    r"|\bque\s+(?:ustedes\s+)?(?:me\s+)?l[oa]s?\s+(?:coloquen|pongan|instalen)\b"
+    r"|\bvoy\s+(?:yo|para\s+(?:ahi|alla)|ahi|alla|al local|personalmente|directamente)\b"
+    r"|\b(?:mejor|al final|prefiero|entonces)\s+(?:voy|me acerco)\Z"
+    r"|\bme\s+acerco\s+(?:yo|ahi|hasta ahi|al local)\b"
+    r"|(?<!te\s)(?<!les\s)\bpaso\s+(?:yo\s+)?por\s+(?:ahi|alla|el local)\b"
+)
+_C_AL_CORREO = _c(r"\b(?:correo|sucursal|andreani|encomienda|terminal|casa)\b")
+
+
+def cambio_de_idea(texto: object, elegida: object) -> str | None:
+    """La otra modalidad, si quien ya había elegido `elegida` («caba» o «envio») ahora la pide a su manera."""
+    if not isinstance(texto, str) or elegida not in ("caba", "envio"):
+        return None
+    trozos = list(_trozos(texto))
+    la_de_antes = _ENVIO if elegida == "envio" else _CABA
+    if any(_ALTERNATIVA.search(f) or (la_de_antes.search(f) and not _NEGACION.search(f) and not _C_NO_PUEDE_IR.search(f))
+           for f, _ in trozos):
+        return None  # compara las dos («me conviene ir o que me las manden?») o pide una cosa de cada forma
+    if elegida == "envio":
+        return "caba" if any(
+            _C_AL_TALLER.search(f) and not _C_AL_CORREO.search(f) and not _NEGACION.search(f)
+            and not _DUDA_DIRECTA.search(f) and not es_pregunta for f, es_pregunta in trozos) else None
+    motivo = any(_C_NO_PUEDE_IR.search(f) for f, _ in trozos)
+    anterior = ""
+    for f, _ in trozos:
+        # «tenes fotos? mandamelas»: lo que pide puede estar en el trozo de antes.
+        otra_cosa = _C_OTRA_COSA.search(f) or _C_OTRA_COSA.search(anterior)
+        anterior = f
+        sin_motivo = _C_NO_PUEDE_IR.sub(" ", f)
+        if otra_cosa or _NEGACION.search(sin_motivo) or _DUDA_DIRECTA.search(f):
+            continue
+        if _C_MANDEN_LAS.search(f) or (_C_MANDEN.search(f) and (motivo or _C_ADONDE.search(f))) or (
+                motivo and _R_ENVIO.search(sin_motivo)):
+            return "envio"
+    return None
 
 
 def nombra_la_modalidad(texto: object) -> bool:
@@ -518,6 +585,11 @@ def resolver_modalidad(historial_humano: object, texto_actual: object, tras_preg
             leida = respuesta_a_la_pregunta(original)
             if leida:
                 opciones.append(leida)
+        # 29/12: ya había elegido y ahora pide lo otro («no puedo ir, me las mandas?»).
+        if elegida and not opciones and not ambigua:
+            nueva = cambio_de_idea(original, elegida)
+            if nueva:
+                opciones.append(nueva)
         # Corrección del 20/11: reafirmar sin una elección reconocible sigue siendo ambiguo, como antes.
         if reafirma and not opciones:
             ambigua = True

@@ -234,6 +234,110 @@ Pedido de Mateo: muchos clientes entran con «Hola! 👋 Quiero información ¿P
 - Guion: una oración en el punto 1 de «DECIDÍ EN ESTE ORDEN». Copia anterior en `datos/guion-antes-de-quiero-informacion-2026-12-25.md`.
 - Pruebas: `tests/test_f7_quiero_informacion.py`. Probado solo con el modelo de mentira: falta verlo con el modelo real y por WhatsApp.
 
+## Recorrido de fundas (29/12)
+
+Pedido de Mateo del 29/12/2026: cambia el orden del guion de ventas de fundas. Lo explicó, contestó las dudas y aprobó el resumen antes de tocar nada. **Es guion; las frases van tal cual.** Hecho en el guion y en el código, probado con el modelo de mentira y, el mismo 29/12, contra el modelo real (ver «Prueba del recorrido como clientes», más abajo); **falta probarlo por WhatsApp**. Subido a GitHub el 29/12 a pedido de Mateo; el despliegue en Easypanel lo hace él.
+
+El recorrido:
+
+1. **Modelo.** Si falta: «Qué modelo de vehículo buscas proteger y renovar?».
+2. **Envío o taller**, directo, con la pregunta de siempre. **Ya no van antes la presentación («Cada funda se realiza a medida y por encargo…») ni el video.**
+3. **Si pide el precio sin elegir envío o taller:** la primera vez «Necesitaría saber si es para colocar en CABA o preferis la opción de envio, para enviarte las opciones disponibles»; la segunda, «El valor no cambia; la colocación y el envio es GRATIS»; de la tercera en adelante, otra vez la primera, las veces que haga falta («si el cliente insiste, nosotros también»). No cotiza ni pasa a Candela.
+4. **Qué se le muestra antes de cotizar**, una sola vez:
+   - en el taller, las dos opciones, figure o no su vehículo en la hoja TIPO TAPIZADO;
+   - con envío, las dos si figura; si no figura, solo las fundas a medida. Si para saberlo hace falta el año, se pregunta antes.
+5. **Las dos opciones:** «Tengo estas dos opciones para ofrecerte», «El diseño y color es a eleccion», el video comparativo y «Cual de las dos opciones se adapta mas a lo que estas buscando?». Después, la cotización de la que elija, **sin otro video**; si pide el precio de las dos, las dos. En el taller, si elige tipo tapizado y no hay medidas: «No contamos con las medidas de tu vehiculo, te invito a pasar por nuestro taller en CABA…», y el agente sigue atendiendo.
+6. **Solo fundas a medida:** «Este es el tipo de funda que podemos confeccionar para tu vehiculo», el video nuevo de fundas a medida y «Quisieras elegir el diseño y color o simplemente saber su valor ?» (va siempre, aunque ya haya pedido el precio). Si quiere el valor, la cotización. Si quiere elegir, el link del catálogo de WhatsApp (https://wa.me/c/5491156013327), solo en su mensaje, y «Hay alguna de estas opciones que te haya gustado?»; cuando elige, la cotización. **El catálogo va en lugar de las seis fotos (cinco diseños y la carta de colores): Mateo lo cambió el mismo 29/12, después de ver el recorrido («en vez de enviar las fotos enviamos eso»).**
+7. **Cotización.** Para el taller, la de fundas a medida o tipo tapizado cierra con «Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo por transferencia?», **también desde el 1/1**. Con envío no se lo invita al taller: hasta el 31/12 sigue «Quisieras aprovechar el valor en transferencia o en 3 cuotas?» y desde el 1/1 termina sin pregunta. Alfombras, cubrevolantes y el resto siguen sin pregunta de cierre.
+
+No cambia: «retapizar» o «fundas tipo tapizado» de entrada siguen con la pregunta del paso 1 bis; preguntar la diferencia entre las dos fundas trae el video comparativo; los demás productos; y la respuesta a la pregunta de cierre (visitar: dirección, horario y link; encargar o elegir cómo pagar: Candela).
+
+**El video nuevo** («fundas a medida video.mp4», que pasó Mateo) reemplaza al viejo en todos lados: `recursos/f7-media/MP02-fundas-a-medida-2026-12.mp4`. Sigue siendo la pieza MP02, con versión `2026-12-29.1` (la del catálogo también). El viejo se sacó de la carpeta (queda en el historial de git). No tiene copia en Drive: en el catálogo su fuente es `local`. La web de pruebas ahora toma las fotos y videos de `recursos/f7-media` del proyecto.
+
+Dónde está:
+
+- Guion: pasos 1 a 5 del recorrido. Copia anterior en `datos/guion-antes-del-recorrido-de-fundas-2026-12-29.md`.
+- `src/agente/f7/fundas.py`: el recorrido. `compuerta` corre dentro de `buscar_precio` y decide si antes de cotizar toca mostrar un paso; el turno lo muestra al final (`_mostrar_el_paso` en `turno.py`). Lo que contesta una pregunta del recorrido lo resuelve el código sin el modelo: insistir con el precio, elegir una de las dos, querer el valor o los diseños, elegir un diseño. Las frases están en `textos.py`.
+- El video de fundas que el modelo mande sin que el cliente lo pida no sale (`sin_material_no_pedido`); tampoco el aviso «te mando un video» (`anuncia_material` en `salida.py`).
+- El catálogo en lugar de las fotos: `_mostrar_los_disenos` en `turno.py` (contesta el código). El link se toma de la línea «Catálogo:» del guion (`catalogo_del_guion`; de respaldo, `CATALOGO_WHATSAPP` en `textos.py`). Si en ese paso contesta el modelo (el cliente quiere elegir y además pregunta otra cosa) y pide las fotos de los diseños o la carta de colores, no salen (`_regla_del_catalogo` en `multimedia/herramienta.py`, `ContextoTurno.catalogo_por_fotos`) y el turno pasa el link y la pregunta (`_pasar_el_catalogo`). Si en ese turno ya salió una cotización, va solo el link.
+- `prompt.py`: los avisos del turno según el punto del recorrido (`avisos_del_recorrido_de_fundas`). Las descripciones de `buscar_precio` y `enviar_multimedia` cuentan el recorrido.
+- `precios/motor.py`: la pregunta de cierre del taller (`cierra_con_la_del_taller`).
+- Pruebas: `tests/test_f7_recorrido_de_fundas.py`. Se actualizaron las pruebas viejas que esperaban la presentación o la cotización directa.
+
+Contra la planilla real (sin el modelo): con envío, Gol Trend, Etios, 208, Cronos y Amarok reciben las dos opciones; Ranger, Onix, EcoSport, Hilux, Corolla, Tracker y Polo Track, la pregunta del año (con la planilla de diciembre); Clio Mio, Uno, Corsa, Ka y Sandero, solo las fundas a medida (la cuenta completa, en «Verificación de las combinaciones»). **Kangoo, Duster, Fiorino y Partner están en la hoja TIPO TAPIZADO pero sin precio del juego completo: cuentan como que no figuran.**
+
+Decisiones que tomó Claude, avisadas a Mateo (las puede cambiar):
+
+- El recorrido vale también para quien dice «fundas a medida» y para quien pide el precio de las dos sin haber visto el video comparativo. Quien pidió «tipo tapizado» por su nombre sigue por el paso 1 bis y no pasa por las dos opciones. Quien ya vio el video comparativo no las recibe de nuevo.
+- Tipo tapizado pedido por su nombre, con envío y sin medidas: se le muestran las fundas a medida; si insiste con tipo tapizado, pasa a Candela. Con envío, si tampoco hay medidas de fundas a medida, pasa a Candela (no se lo invita al taller).
+- Después de las dos opciones, pedir el precio sin elegir cotiza las dos. Si quiere «las dos cosas» (elegir y el valor), va primero el catálogo. Si no le gusta ningún diseño, contesta el modelo.
+- Las frases de insistencia valen solo para fundas. Si además del precio pregunta otra cosa, contesta el modelo y cierra con la frase. «El valor…» va con mayúscula inicial. Si después de una de esas frases contesta «la primera» o «la segunda», se le repite la pregunta de envío o taller.
+- La pregunta de cierre del taller va también en el total «todo junto», con solo las delanteras y cuando hay otros productos en la misma cotización.
+- La pregunta del año, en este paso, dice «…para las fundas».
+- El video que el cliente ya tiene no se repite al mostrarle un paso. A quien dijo «el video ya lo vi, no me lo mandes» se le cotiza directo, sin las opciones.
+- Con dos vehículos, si uno no figura en tipo tapizado, van solo las fundas a medida. Si la hoja TIPO TAPIZADO no se puede leer, con envío van solo las fundas a medida.
+- Fuera de la promo, «cómo se abona en 2 partes» lo contesta el modelo (el texto fijo era de diciembre).
+- El link del catálogo va solo, sin ninguna frase que lo presente (Mateo no dio una).
+
+**Sin definir, avisado a Mateo el 29/12:** el catálogo reemplaza las fotos solo en ese paso del recorrido. Si un cliente pide ver los diseños o los colores en otro momento de la charla («qué colores tienen?», «mandame fotos de los diseños»), siguen saliendo las fotos, como hasta ahora (regla del 21/11 y línea «Catálogo: … no sustituye archivos pedidos disponibles» del guion). Falta que diga si ahí también va el catálogo.
+
+## Prueba del recorrido como clientes (29/12)
+
+Pedido de Mateo: una prueba de hasta USD 5 de todo lo retocado del guion, como clientes reales (mensajes cortos, con faltas, fuera de orden). 70 conversaciones (234 mensajes, a lo sumo USD 3,75) contra el modelo real (`claude-sonnet-5-5`, el de producción) y la planilla real, con `AgenteF7` directo (sin Chatwoot ni el camino de producción); 8 con el reloj en el 5/1/2027. 15 fallaron, se corrigieron y se repitieron con los mismos mensajes. Resultado final: 39 bien, 16 para mejorar, 0 con errores. Todos los importes coinciden con la planilla. Transcripciones con su veredicto en `datos/prueba-recorrido-2026-12-29.json`; página: https://claude.ai/artifact/AzesBwqWCuRp5VcqcamXBi. Pruebas en `tests/test_f7_prueba_29_12.py`. Subido a GitHub el 29/12 a pedido de Mateo; el despliegue en Easypanel lo hace él.
+
+- **Anduvo bien:** la pregunta de envío o taller directa; las dos opciones o solo las fundas a medida según la planilla, también con el envío o el taller dichos en el primer mensaje; la pregunta del año (Hilux); las dos frases de insistencia; el catálogo y su pregunta; las cotizaciones de diciembre y de enero con su pregunta de cierre; «y el envío?»; las cuotas; visitar el taller; encargar o pagar pasa a Candela; el mensaje del anuncio; motos; el paso 1 bis; garantía y plazos; el combo «todo junto»; alfombras y cubrevolante.
+- **Fallas que aparecieron y se corrigieron ese día** (todas repetidas con el modelo real):
+  - **Notas internas del modelo al cliente** («Hay modelo (Hilux) pero falta la modalidad», «Pregunto solo eso»). `sin_notas_internas` en `salida.py` saca las oraciones sin pregunta que hablan del flujo («modalidad», «el cliente ya…», «corresponde la pregunta…», nombres de herramientas). Las frases del guion no se tocan.
+  - **El precio pedido en el primer mensaje.** «hola cuanto salen las fundas para un etios» volvía a preguntar el vehículo, juntaba esa pregunta con la de envío o taller o pasaba a Candela (4 de 5). Ahora lo dice la acción final del prompt del turno (`ACCION_FINAL_FUNDAS_SIN_MODALIDAD` en `prompt.py`), `sin_pregunta_del_vehiculo_de_mas` saca la pregunta del vehículo si va junto a la de modalidad y `preguntas_despegadas` separa dos preguntas pegadas. Al repetir, 7 de 7.
+  - **Pases a Candela de más.** `derivar_humano` con `revision_especial` no se hace, una vez por turno, si el flujo ya va a mostrar un paso del recorrido, si el cliente solo pidió el precio de las fundas sin elegir envío o taller, o si en ese turno salió una cotización completa y el cliente no preguntó otra cosa (`ejecutar_derivacion` y `_solo_cotizo` en `herramientas.py`; `pase_frenado` y `solo_pide_precio_de_fundas` en `ContextoTurno`). Si el modelo insiste en el mismo turno, tampoco se hace, salvo que el cliente haya contado que sus butacas son de otro vehículo o haya preguntado otra cosa (cambio de la verificación de las combinaciones, más abajo). Los demás motivos (persona, pago, turno) no cambian. Casos: «colocacion en caba», «y las otras cuanto salen?», «cuanto queda en efectivo?».
+  - **Envío o taller ya elegidos.** Con la elección dicha como pregunta («me lo mandan a salta?»), el modelo contestaba «Si, hacemos envios a Salta…» y no seguía; «el valor nomas» recibía la frase de insistencia. `ACCION_FINAL_FUNDAS_CON_MODALIDAD` en `prompt.py`.
+  - **Dos vehículos.** «la primera para los dos» cotizaba las dos fundas: «para los dos» no es «las dos opciones» (`_RX_PARA_LOS_DOS` en `fundas.py`).
+  - **Quien no quiere videos.** «no me mandes videos q no tengo datos» recibía el video comparativo (`_RX_NO_QUIERE_MATERIAL` en `turno.py`). Se le cotiza directo, como estaba decidido.
+  - **Tipo tapizado sin medidas, en el taller.** Después de la invitación, «y las otras cuanto salen?» cotizaba las dos y pasaba a Candela. Ahora son las fundas a medida (`eleccion_de_las_dos(texto, antes)` en `fundas.py`; el turno recuerda lo elegido en `recorrido["elegida"]`).
+  - **«corsa clasic».** Mal escrito ofrecía «Polo Clasic o Corsa - Corsa Wagon?» y la charla daba vueltas; bien escrito ya iba al Corsa. La regla de «Fiesta Kinetic» (15/12) vale ahora también entre marcas distintas: si la palabra de más es la versión de una fila que empieza con un modelo que el cliente no nombró, el vehículo es el que sí nombró (`por_la_ultima_palabra` en `vehiculos.py`). Dos resguardos: la palabra tiene que ser una versión (otra fila de la misma marca empieza igual y no la trae: POLO CLASIC junto a POLO TRACK; «Grand vitara» o «Daily / eDaily» no) y lo que nombró tiene que ser un solo modelo. «Corolla Cross», «Partner Berlingo» y «gol y vitara» siguen con la lista. Comparado con el buscador anterior sobre las dos planillas reales, todas las hojas: 29.064 consultas, cambian 576, todas de «lista» a «el vehículo que nombró»; de los nombres de vehículo de las pruebas guardadas en `datos/`, solo «Corsa Clasic».
+- **Visto y sin tocar, esperan a Mateo:**
+  - Fotos fuera del paso del catálogo: «tenes fotos de los diseños?», «que colores hay?» y «no me abre el link, no tenes fotos?» siguen mandando las fotos y la carta de colores (el punto abierto del 29/12).
+  - «me las mandan por correo?» no cuenta como elegir envío: contesta «Si, hacemos envios a Mendoza y a todo el pais» y espera (regla del 20/11).
+  - «cual me recomendas?» y «cual es mejor?» después de las dos opciones los contesta el modelo con sus palabras; «que diferencia hay entre las dos?» con el video ya mandado solo repite la pregunta.
+  - «como se abona?»: en diciembre contesta el modelo con sus palabras; en enero pasa a Candela sin respuesta.
+  - «cuanto tarda en llegar?»: el plazo de confección y «El tiempo de envío a Córdoba lo confirma Candela», sin pasar (punto abierto del 17/12).
+  - Tipo tapizado elegido con envío para un vehículo que no figura (Vento 2015): se le muestran las fundas a medida sin explicación; si insiste, pasa a Candela (decisión de Claude del 29/12).
+  - Pasan a Candela sin respuesta: Saveiro cabina simple con envío y «hacen factura A?». (Acá decía también Chery Tiggo, por no estar en la lista: era un error, está y ya se cotiza.) Reparar el cuero queda sin siguiente paso; en tapicería pregunta «5 plazas o 2 plazas o butaca y butacón?».
+  - Solo delanteras sale con el texto de siempre. «Cuanto queda en efectivo?» reenvía la cotización entera.
+  - La lista que queda entre dos vehículos muestra el rótulo de la planilla («Corsa - Corsa Wagon»).
+  - El `.env` local tiene mal escrito el nombre del modelo (`MODELO_CLAUDE`); la campaña lo forzó por variable de entorno. No se tocó.
+
+## Verificación de las combinaciones (29/12)
+
+Mateo preguntó si el agente respeta el guion nuevo: si primero pregunta lo del envío y si se comporta bien haya o no medidas, elija envío o colocación, «todas las variables». Se midió contra lo que él definió ese día:
+
+| | Figura en TIPO TAPIZADO | No figura |
+|---|---|---|
+| **Taller** | Las dos opciones; cotiza la que elija | Las dos opciones; a medida, cotiza; tipo tapizado, lo invita a tomar las medidas y el agente sigue |
+| **Envío** | Las dos opciones; cotiza la que elija (si hace falta el año, se pregunta antes) | Solo las fundas a medida |
+
+Cómo se probó: los 214 autos de la planilla por el recorrido entero sin el modelo (diciembre y enero), con años, cambios de idea y dos autos; los importes contra la hoja; y 20 conversaciones con el modelo real (W01 a W20, 58 mensajes; la campaña entera quedó en USD 4,72 de los 5). Las 20 se sumaron al mismo archivo de `datos/` y a la misma página de la campaña (90 conversaciones: 54 bien, 15 para mejorar, 21 que fallaron y se corrigieron). Con la planilla de diciembre: **envío**, 15 autos reciben las dos opciones, 25 la pregunta del año, 172 solo las fundas a medida; **taller**, 209 las dos opciones y 3 la pregunta del año (RAV 4, SW4 y Voyage: el precio de las fundas a medida cambia con el año). Fiorino y Caddy pasan a Candela (la planilla tiene solo dos butacas). Ningún importe difiere de la hoja. Pruebas en `tests/test_f7_combinaciones_29_12.py`; en total, 2.568 en verde.
+
+**Desvíos que aparecieron y se corrigieron ese día:**
+
+- **El primer paso lo contesta el código.** «Que tal, fundas para chery tiggo», tres veces con el modelo real: dos con texto de más y una pasó a Candela. Si el mensaje trae solo las fundas y un vehículo de la lista (también cuando el vehículo llega después), la pregunta de envío o taller sale sin el modelo: 205 de los 214 autos. `solo_nombra_el_vehiculo` en `fundas.py` (las palabras que no agregan nada están en `_DE_UN_PEDIDO`) y `solo_nombra_vehiculos` en `precios/vehiculos.py`. Los modelos tienen que estar escritos como en la planilla: por parecido, «empresa» era un Impreza y «moto» un Mito. Con cualquier otra cosa en el mensaje contesta el modelo, como antes.
+- **Taller y tipo tapizado, con el modelo en la lista pero no su año** (Ranger 2012) **o sin importe del juego completo** (Partner, Duster, Kangoo): pasaba a Candela. Ahora va la invitación a tomar las medidas (`sin_medidas` en `resolver`, `precios/motor.py`). Reemplaza, solo en tipo tapizado, la regla del 1/12 de pasar a Candela un año anterior a todas las filas.
+- **Envío y un modelo que figura solo desde cierto año** (Ranger, Onix, EcoSport): mostraba las dos sin saber. Ahora pregunta el año.
+- **Autos parecidos.** Gol y Gol Country tomaban las medidas de Gol Trend; Sharan, Polo Classic y Range Rover, las de otro. En TIPO TAPIZADO se usa la hoja de fundas a medida para saber qué vehículo es (`del_mismo_vehiculo`).
+- **Un número suelto no es el vehículo.** «MG 3» tomaba el precio del Focus 3 y «MG 5», el de un Audi (`buscar`).
+- **Chery Tiggo:** «TIGGO 3» está sin importes y «TIGGO 3 - 5» con importes. La fila vacía cede ante la que tiene precio.
+- **Pasa de envío a taller** después de ver solo las fundas a medida: ahora recibe las dos opciones (`faltan_las_dos`).
+- **Cambia de idea** («uh no puedo ir, me las mandás?», «mejor las coloco ahí»): se lee en los dos sentidos (`cambio_de_idea` en `modalidad.py`). También «me las podés mandar?» y «soy de capital, voy» como respuesta a la pregunta.
+- **«Colocadas» en un Corsa** terminó en Candela sin ver las opciones, porque el modelo pidió el pase dos veces (`_sin_pase` y `_puede_haber_motivo` en `herramientas.py`).
+- **«Me da igual», «no sé todavía»** a la pregunta de envío o taller: quedaba en silencio. Ahora va la frase de insistencia que toca (`no_se_decide`).
+- **«Perdón, ya me dijiste el modelo. Seguimos:»** ya no le llega al cliente (`salida.py`).
+
+**Sin definir, avisado a Mateo:**
+
+- Si en tipo tapizado comparten medidas: Grand Siena y Siena; Palio Weekend, Palio Adventure y Palio; Onix Joy y Onix; 208 GT y 208; Focus 2, Focus 3 y Focus; EcoSport Kinetic y EcoSport. Hoy se tratan como el mismo auto.
+- «Me las mandan por correo a Mendoza?» en el primer mensaje contesta «Si, hacemos envios a Mendoza y a todo el pais» y no hace la pregunta de envío o taller (regla del 20/11). Es el único comienzo donde esa pregunta no sale enseguida.
+- Un auto que no está en ninguna lista: en el taller recibe la invitación directa, sin las dos opciones (MG 3); con envío pasa a Candela (Tiggo 4).
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.
@@ -259,7 +363,7 @@ Pedido de Mateo: muchos clientes entran con «Hola! 👋 Quiero información ¿P
   - Ante «retapizar» o «fundas tipo tapizado», el agente pregunta primero si quiere cambiar el tapizado o cubrirlo con fundas.
   - La tapicería se hace solo en el taller de CABA: no se pregunta «envío o taller». Se pregunta si puede acercarse, con la dirección y el link. Si no puede, se ofrecen las fundas a medida.
   - `buscar_precio` cotiza la tapicería sola siempre para el taller (`_solo_tapiceria` en `src/agente/f7/precios/herramienta.py`).
-- **«Fundas» sin más son fundas a medida:** regla del 21/11, dictada por Mateo probando por WhatsApp. Con «Hola precio» y después «Fundas para etios» el agente mandó el video comparativo y preguntó «Cual de las dos opciones se adapta mas a lo que estas buscando?». El guion decía que «fundas» genérico no elegía fundas a medida y que se compararan las dos.
+- **«Fundas» sin más son fundas a medida:** regla del 21/11, dictada por Mateo probando por WhatsApp. **Desde el 29/12 el recorrido es otro (ver «Recorrido de fundas»):** ya no van la presentación ni su video antes de la modalidad, y las dos opciones se las muestra el flujo después de elegir envío o taller. Lo que sigue es cómo se llegó hasta ahí. Con «Hola precio» y después «Fundas para etios» el agente mandó el video comparativo y preguntó «Cual de las dos opciones se adapta mas a lo que estas buscando?». El guion decía que «fundas» genérico no elegía fundas a medida y que se compararan las dos.
   - Ahora, si el cliente dice solo «funda» o «fundas», el agente sigue el recorrido de fundas a medida (presentación con su video, modalidad, precio). El video comparativo, esa pregunta y la cotización de tipo tapizado entran solo si el cliente nombra tapizado o tapicería, pregunta la diferencia o pide ver otras opciones o todos los productos.
   - Dónde está: paso 1 del recorrido del guion; las descripciones de `enviar_multimedia` y `buscar_precio`; el aviso «FUNDAS A MEDIDA» del turno (`interesa_comparar` y `nombra_fundas` en `prompt.py`); y una red por si el modelo igual lo pide (`_regla_de_comparacion` en `multimedia/herramienta.py`, `_sin_tipo_tapizado_no_pedido` en `precios/herramienta.py`, `sin_pregunta_de_comparacion` en `salida.py`), gobernada por `ContextoTurno.comparacion_permitida`.
   - El guion anterior quedó en `datos/guion-antes-del-cambio-de-fundas-2026-11-21.md`. Probado solo con el modelo de mentira: falta verlo con el modelo real.
@@ -280,7 +384,7 @@ Pedido de Mateo: muchos clientes entran con «Hola! 👋 Quiero información ¿P
   - **Decisiones de Mateo del 21/11 (son guion):** (1) si piden fotos de un producto se manda el video directamente; nunca se dice «no tengo fotos» ni «te paso un video». (2) Si preguntan la diferencia entre las dos fundas va el video comparativo y después solo «Cual de las dos opciones se adapta mas a lo que estas buscando?».
   - **Corregido el 21/11 y re-probado** con los mismos 35 escenarios (99 mensajes): de 19 con errores a 0, quedan 2 «para mejorar». Informe: https://claude.ai/artifact/W7WzfEJyPLxNKionYvUjnM. Transcripciones en `datos/reprueba-multimedia-2026-11-21.json`.
     - Fotos pedidas: lo resuelve `enviar_multimedia` (`_regla_de_fotos` en `src/agente/f7/multimedia/herramienta.py`). Manda el video; si ya lo tiene, las fotos de diseños y la carta de colores (fundas y tipo tapizado); si no queda nada, devuelve `indicacion` de pasar el catálogo. `sin_negar_fotos` (`src/agente/f7/salida.py`) borra del texto final cualquier «no tengo fotos».
-    - Antes de la primera cotización el código manda el material del producto (`_material_antes_de_cotizar` en `src/agente/f7/turno.py`): tipo tapizado, alfombras y cubrevolante, y la presentación de fundas a medida con su video si nunca se hizo. No sale si el cliente ya lo vio o pidió que no se lo manden.
+    - Antes de la primera cotización el código manda el material del producto (`_material_antes_de_cotizar` en `src/agente/f7/turno.py`): tipo tapizado, alfombras y cubrevolante. La presentación de fundas a medida con su video ya no va desde el 29/12 (ver «Recorrido de fundas»). No sale si el cliente ya lo vio o pidió que no se lo manden.
     - El aviso del paso 1 bis no salta si pregunta la diferencia entre las fundas, si ya dijo que van por encima o si ya vio el comparativo. El pedido de fotos o video que quedó pendiente por esa pregunta sale cuando la contesta, del producto pedido.
     - Reenvío: `pedido_de_material` (`src/agente/f7/prompt.py`) reconoce «me lo pasás de nuevo» o «no me cargó», y el prompt del turno le dice al modelo cuál fue el último material mandado (las filas de `multimedia_registrada` llevan `lote`). Nombrar un video sin pedirlo no lo reenvía (`reenvio_solo_marcado`).
     - La descripción de `enviar_multimedia` termina con la lista «MATERIAL QUE EXISTE», armada del catálogo, para que el modelo sepa qué piezas hay.

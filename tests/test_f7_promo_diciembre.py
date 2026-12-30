@@ -234,7 +234,8 @@ def test_lo_que_no_es_un_juego_completo_sale_como_siempre(consultas, modalidad):
     con, sin = motor(consultas, modalidad), motor(consultas, modalidad, promo_activa=False)
     assert con["mensajes_cotizacion"] == sin["mensajes_cotizacion"] and con["mensajes_cotizacion"]
     assert "VALOR PROMOCIONAL" not in con["mensaje_cotizacion"]
-    assert con["pregunta_comercial_incluida"] is False
+    # 29/12 (Mateo): las fundas para el taller cierran siempre con la pregunta del taller, con promo o sin ella.
+    assert con["pregunta_comercial_incluida"] is (modalidad == "caba")
 
 
 def test_desde_el_primero_de_enero_vuelve_el_texto_de_siempre(monkeypatch):
@@ -304,6 +305,10 @@ def _agente_cotizado(modalidad, primer_mensaje, siguientes=()):
     modelo = ModeloFalso([llamada("buscar_precio", "pedido", pedido_gol), AIMessage(""), *siguientes])
     a = AgenteF7(modelo, leer_hojas=lector)
     r = a.responder(primer_mensaje)
+    assert r.error is None and "cotizacion" not in [g.tipo for g in r.globos]
+    # 29/12 (recorrido de fundas de Mateo): antes de cotizar se le muestran las opciones para su vehículo.
+    # Pide el valor de las fundas a medida y la cotización sale sin pasar por el modelo.
+    r = a.responder("el valor de las fundas a medida")
     assert r.error is None
     cotizaciones = [g.texto for g in r.globos if g.tipo == "cotizacion"]
     assert len(cotizaciones) == 1 and cotizaciones[0].endswith(
@@ -356,6 +361,9 @@ def test_en_produccion_elegir_como_pagar_pasa_a_candela_en_chatwoot(diciembre, t
     servicio = AtencionF7(canal, AlmacenEnMemoria(), modelo=modelo, leer_hojas=lector, carpeta_media=tmp_path,
                           pausa=0.0, dormir=lambda s: None)
     servicio.atender("27", "Hola, fundas para un Gol Trend con envío a Córdoba")
+    # 29/12: primero ve las fundas que se le pueden ofrecer; cuando pide el valor sale la cotización.
+    assert canal.mandado()[-1] == ("texto", "Quisieras elegir el diseño y color o simplemente saber su valor ?")
+    servicio.atender("27", "el valor")
     assert canal.mandado()[-1] == ("texto", para(FUNDAS_ENVIO, "Gol Trend") + "\n\n" + PREGUNTA_ENVIO)
 
     servicio.atender("27", "En 3 cuotas")

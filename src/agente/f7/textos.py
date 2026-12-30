@@ -29,6 +29,27 @@ _COMANDO = re.compile(r"(?:borrar|borra|borrame)(?: (?:(?:mi|la) memoria|el hist
 # Las confirmaciones las redactó Claude; Mateo las puede cambiar.
 ACK_APAGAR = "Agente desactivado. No voy a responder ningún mensaje hasta que me escriban activar"
 ACK_ACTIVAR = "Agente activado. Ya estoy respondiendo los mensajes otra vez"
+# Pedido de Mateo del 29/12/2026: el recorrido de fundas. Sus frases, tal cual (también sin tildes y
+# con el espacio antes del «?»). Cómo y cuándo se usan está en `fundas.py`.
+# Si el cliente pide el precio sin haber elegido envío o taller: la primera vez INSISTE_1; la segunda,
+# INSISTE_2; de ahí en adelante, otra vez INSISTE_1. Mateo la dictó «el valor no cambia…»: va con
+# mayúscula inicial, como todo mensaje.
+INSISTE_1 = ("Necesitaría saber si es para colocar en CABA o preferis la opción de envio, para enviarte las "
+             "opciones disponibles")
+INSISTE_2 = "El valor no cambia; la colocación y el envio es GRATIS"
+# Las dos opciones (fundas a medida y tipo tapizado): los dos textos, el video comparativo y la pregunta.
+DOS_OPCIONES = ("Tengo estas dos opciones para ofrecerte", "El diseño y color es a eleccion")
+PREGUNTA_DOS_OPCIONES = "Cual de las dos opciones se adapta mas a lo que estas buscando?"
+# Solo fundas a medida: el texto, su video y la pregunta.
+SOLO_FUNDAS = ("Este es el tipo de funda que podemos confeccionar para tu vehiculo",)
+PREGUNTA_SOLO_FUNDAS = "Quisieras elegir el diseño y color o simplemente saber su valor ?"
+# Si quiere elegir el diseño y el color: el catálogo de WhatsApp y esta pregunta. Mateo, 29/12, después
+# de ver el recorrido: el catálogo va en lugar de las fotos de los cinco diseños y la carta de colores
+# («en vez de enviar las fotos enviamos eso»). El link se toma del guion (línea «Catálogo:»); este es
+# el mismo, por si el guion no lo trae.
+CATALOGO_WHATSAPP = "https://wa.me/c/5491156013327"
+PREGUNTA_DISENOS = "Hay alguna de estas opciones que te haya gustado?"
+
 _DE_QUE = r"(?: (?:el |al )?(?:agente|bot))?"
 _COMANDOS_DE_DUENOS = (
     ("apagar", re.compile(r"(?:apagar|apaga|apagate|apagalo|desactivar|desactiva|desactivate|desactivalo)" + _DE_QUE)),

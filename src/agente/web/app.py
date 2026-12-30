@@ -345,10 +345,15 @@ _MEDIA_ENCONTRADA: dict[tuple[str, str], Path] = {}
 
 
 def _carpeta_media_f7() -> Path:
-    """La copia local del catálogo. Por defecto, la del proyecto viejo (solo lectura)."""
+    """La copia local del catálogo. Por defecto, la del proyecto: la misma que viaja al servidor.
+
+    29/12: antes era la del proyecto viejo, que no tiene el video nuevo de fundas a medida. Queda
+    como respaldo si esta carpeta no existe.
+    """
     valor = (os.getenv("F7_MEDIA_DIR") or "").strip()
     if not valor:
-        return RAIZ.parent / "Agente f7 completo" / "recursos" / "f7-media"
+        propia = RAIZ / "recursos" / "f7-media"
+        return propia if propia.is_dir() else RAIZ.parent / "Agente f7 completo" / "recursos" / "f7-media"
     carpeta = Path(valor)
     return carpeta if carpeta.is_absolute() else RAIZ / carpeta
 

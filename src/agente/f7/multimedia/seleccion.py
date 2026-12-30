@@ -233,7 +233,9 @@ def _validar_catalogo(catalogo) -> list[dict]:
             sha = asset.get("sha256")
             if (
                 not _objeto(fuente)
-                or fuente.get("tipo") != "drive"
+                # 29/12: «local» es una pieza que viaja dentro del agente (recursos/f7-media) y no tiene
+                # copia en Drive, como el video nuevo de fundas a medida. En n8n solo existía «drive».
+                or fuente.get("tipo") not in ("drive", "local")
                 or not identificador(fuente.get("id"))
                 or not isinstance(titulo, str)
                 or _largo_js(titulo) > 180

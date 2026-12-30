@@ -54,7 +54,8 @@ def bloques():
 
 @pytest.fixture(scope="module")
 def metadatos():
-    return leer_metadatos_catalogo()
+    # El catálogo de n8n, como el guion: desde el 29/12 el del agente tiene otro video de fundas a medida.
+    return leer_metadatos_catalogo(PROMPT_ORIGINAL_N8N.parents[1] / "logica" / "multimedia" / "catalogo.json")
 
 
 # --- Fase -------------------------------------------------------------------

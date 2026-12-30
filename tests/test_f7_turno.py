@@ -159,22 +159,28 @@ def test_si_falla_el_modelo_el_error_llega_y_no_se_guarda_memoria():
 def test_cotizacion_manda_el_globo_descarta_el_texto_libre_y_anota_la_memoria():
     pedido = {"consultas": [{"producto": "fundas", "modelo": "Clio"}], "tipo_solicitud": "consulta"}
     a, modelo = agente([
-        llamada("buscar_precio", "pedido", pedido),
+        llamada("buscar_precio", "pedido", pedido), AIMessage(""),
+        llamada("buscar_precio", "pedido", pedido, ident="t2"),
         AIMessage("Te paso el presupuesto: sale $999.999 por transferencia"),
     ])
 
-    r = a.responder("hola, precio de fundas para clio\nen el taller")
+    # 29/12 (recorrido de fundas de Mateo): antes de la primera cotización de fundas se le muestran
+    # las opciones para su vehículo (en el taller, las dos, con el video comparativo).
+    primero = a.responder("hola, precio de fundas para clio\nen el taller")
+    assert primero.error is None, primero.error
+    assert primero.detalle["modalidad"] == "caba"
+    assert tipos(primero) == ["saludo", "texto", "texto", "multimedia", "texto"]
+
+    r = a.responder("pasame el precio de las fundas a medida para el clio")
 
     assert r.error is None, r.error
-    assert r.detalle["modalidad"] == "caba"
-    # Antes de la primera cotización de fundas a medida va su presentación con el video (paso 2).
-    assert tipos(r) == ["saludo", "texto", "texto", "multimedia", "cotizacion"]
+    assert tipos(r) == ["cotizacion"]
     cotizacion = r.globos[-1].texto
     assert "Clio" in cotizacion and "$150.000" in cotizacion
     assert "999.999" not in " ".join(g.texto for g in r.globos)
 
     # La herramienta le devolvió al modelo el JSON del subflujo.
-    resultado = modelo.entradas[1][-1]
+    resultado = modelo.entradas[3][-1]
     assert isinstance(resultado, ToolMessage)
     assert json.loads(resultado.content)["estado"] == "cotizado"
     assert r.detalle["herramientas"][0]["herramienta"] == "buscar_precio"
@@ -306,6 +312,18 @@ def test_web_media_solo_del_catalogo(web_f7, monkeypatch, tmp_path):
     assert r.status_code == 200 and r.content == b"imagen"
 
 
+def test_la_web_de_pruebas_toma_las_fotos_y_videos_de_la_carpeta_del_proyecto(web_f7, monkeypatch):
+    # 29/12: el video nuevo de fundas a medida está solo en recursos/f7-media. Sin F7_MEDIA_DIR la web
+    # buscaba en la carpeta del proyecto viejo, que no lo tiene.
+    cliente, web, _ = web_f7
+    monkeypatch.delenv("F7_MEDIA_DIR", raising=False)
+    monkeypatch.setattr(web, "_MEDIA_ENCONTRADA", {})
+
+    assert web._carpeta_media_f7() == web.RAIZ / "recursos" / "f7-media"
+    r = cliente.get("/api/f7/media/MP02")
+    assert r.status_code == 200 and len(r.content) == web._piezas_catalogo_f7()["MP02"]["bytes"] == 5568640
+
+
 def test_sin_agente_f7_la_web_sigue_siendo_la_del_kit(monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -317,25 +335,30 @@ def test_sin_agente_f7_la_web_sigue_siendo_la_del_kit(monkeypatch):
 
 
 # -- Pedido de Mateo del 17/11: la presentación de fundas va con su video -------
+# 29/12 (recorrido de fundas de Mateo): ya no. Con el modelo del vehículo va directo la pregunta de
+# envío o taller; la presentación («Cada funda se realiza a medida…») no sale más y el video lo
+# muestra el recorrido cuando el cliente ya eligió la modalidad (tests/test_f7_recorrido_de_fundas.py).
 
-from agente.f7.turno import PRESENTACION_FUNDAS  # noqa: E402
+# La presentación del guion anterior al 29/12/2026. Desde el recorrido de fundas de Mateo ya no va
+# antes de la pregunta de envío o taller: acá queda como lo que el modelo podría escribir por costumbre.
+PRESENTACION_FUNDAS = ("Cada funda se realiza a medida y por encargo para cada butaca , el material que "
+                       "utilizamos es cuero automotor. Podes elegir diseño y color que te guste")
 
 PREGUNTA_MODALIDAD = ("Hacemos envios a todo el pais y nuestro taller esta situado en CABA. "
                       "Quisieras la opción de envio o colocarlo en nuestro taller?")
 
 
-def test_presentacion_va_con_el_video_y_despues_la_pregunta():
+def test_la_presentacion_vieja_ya_no_sale_y_va_directo_la_pregunta_de_envio_o_taller():
     a, _ = agente([AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD)])
     r = a.responder("hola, precio de fundas para clio")
     assert r.error is None, r.error
-    assert tipos(r) == ["saludo", "texto", "texto", "multimedia", "texto", "texto"]
-    assert r.globos[1].texto.startswith("Cada funda se realiza a medida")
-    assert r.globos[3].datos["asset_id"] == "MP02"
-    assert r.globos[-1].texto.startswith("Quisieras la opción de envio")
-    assert r.detalle["video_presentacion_automatico"]["estado"] == "aceptado"
+    assert tipos(r) == ["saludo", "texto", "texto"]
+    assert [g.texto for g in r.globos[1:]] == ["Hacemos envios a todo el pais y nuestro taller esta situado en CABA",
+                                               "Quisieras la opción de envio o colocarlo en nuestro taller?"]
+    assert "video_presentacion_automatico" not in r.detalle
 
 
-def test_presentacion_con_cotizacion_en_el_mismo_turno():
+def test_si_el_modelo_presenta_y_cotiza_en_el_taller_salen_las_dos_opciones_del_recorrido():
     pedido = {"consultas": [{"producto": "fundas", "modelo": "Clio"}], "tipo_solicitud": "consulta"}
     a, _ = agente([
         AIMessage("", tool_calls=[
@@ -347,10 +370,11 @@ def test_presentacion_con_cotizacion_en_el_mismo_turno():
     ])
     r = a.responder("hola, precio de fundas para clio\nen el taller")
     assert r.error is None, r.error
-    # El control borra el texto libre cuando hay cotización: la presentación sale igual, primero.
-    assert tipos(r) == ["saludo", "texto", "texto", "multimedia", "cotizacion"]
-    assert "video_presentacion_automatico" not in r.detalle  # el video lo pidió el agente
-    assert a.memoria[-1][1].startswith(PRESENTACION_FUNDAS)  # va una sola vez: queda en la memoria
+    # Ni la presentación vieja ni su video: las dos opciones, con el video comparativo y su pregunta.
+    assert tipos(r) == ["saludo", "texto", "texto", "multimedia", "texto"] and piezas(r) == ["MP01"]
+    assert [g.texto for g in r.globos if g.tipo == "texto"] == [
+        "Tengo estas dos opciones para ofrecerte", "El diseño y color es a eleccion", PREGUNTA_DE_COMPARACION]
+    assert "Cada funda se realiza" not in a.memoria[-1][1]
 
 
 def test_el_video_de_presentacion_no_se_repite():
@@ -360,7 +384,7 @@ def test_el_video_de_presentacion_no_se_repite():
     assert "multimedia" not in tipos(r)
 
 
-def test_si_manda_el_video_sin_presentar_se_agrega_la_presentacion():
+def test_si_el_modelo_manda_el_video_que_nadie_pidio_no_sale_y_va_la_pregunta_de_envio_o_taller():
     a, _ = agente([
         llamada("enviar_multimedia", "solicitudes",
                 [{"producto": "fundas", "contenido": "presentacion", "formato": "video"}]),
@@ -368,8 +392,8 @@ def test_si_manda_el_video_sin_presentar_se_agrega_la_presentacion():
     ])
     r = a.responder("cuanto salen las fundas para un clio")
     assert r.error is None, r.error
-    assert tipos(r) == ["saludo", "texto", "texto", "multimedia", "texto", "texto"]
-    assert r.globos[1].texto.startswith("Cada funda se realiza a medida")
+    assert tipos(r) == ["saludo", "texto", "texto"]
+    assert r.globos[-1].texto.startswith("Quisieras la opción de envio")
 
 
 def test_si_pide_videos_no_se_agrega_la_presentacion():
@@ -397,10 +421,10 @@ def test_el_video_ya_mandado_no_se_reenvia_si_no_lo_pidio():
         llamada("enviar_multimedia", "solicitudes", video, ident="t2"), AIMessage("Dale"),
         llamada("enviar_multimedia", "solicitudes", video, ident="t3"), AIMessage(""),
     ])
-    a.responder("precio de fundas para clio")
+    # 29/12: el video de fundas sale si el cliente lo pide; antes iba solo con la presentación.
+    assert piezas(a.responder("tenes un video de las fundas para clio?")) == ["MP02"]
     r = a.responder("en el taller")  # no pidió videos: no se reenvía
     assert "multimedia" not in tipos(r)
-    assert r.detalle["herramientas"][0]["resultado"]["omitidos"][0]["asset_id"] == "MP02"
     r = a.responder("me mandas el video de nuevo?")  # lo pidió: se reenvía
     assert "multimedia" in tipos(r)
 
@@ -469,7 +493,7 @@ def test_si_ya_se_pregunto_por_el_taller_tampoco_avisa():
 
 def test_sin_nombrar_tapizado_no_hay_aviso():
     a, modelo = agente([AIMessage("Dale")])
-    r = a.responder("quiero fundas para un clio")
+    r = a.responder("quiero fundas para un clio, soy de lanus")
     assert AVISO_PASO_1BIS not in _sistema(modelo)
     assert r.detalle["pregunta_tapizado_pendiente"] is False
 
@@ -540,9 +564,12 @@ def _con_cotizacion_ya_enviada(respuesta_del_segundo_turno):
         llamada("buscar_precio", "pedido", pedido), AIMessage(""),
         llamada("buscar_precio", "pedido", pedido, ident="t2"), AIMessage(respuesta_del_segundo_turno),
     ])
+    # 29/12 (recorrido de fundas): primero ve las dos fundas; elige la primera y sale la cotización.
     primero = a.responder("hola, precio de fundas para clio\nen el taller")
-    assert tipos(primero)[-1] == "cotizacion"
-    return a, primero.globos[-1].texto
+    assert tipos(primero)[-1] == "texto" and piezas(primero) == ["MP01"]
+    elegida = a.responder("la primera")
+    assert tipos(elegida) == ["cotizacion"]
+    return a, elegida.globos[-1].texto
 
 
 def test_si_el_cliente_pide_de_nuevo_el_precio_la_cotizacion_se_vuelve_a_mandar():
@@ -753,11 +780,13 @@ def test_si_el_modelo_ya_mando_material_en_el_turno_el_codigo_no_agrega_otro():
     assert tipos(r) == ["saludo", "multimedia", "cotizacion"] and "material_automatico" not in r.detalle
 
 
-def test_las_fundas_a_medida_siguen_con_su_presentacion_y_no_con_este_camino():
+def test_las_fundas_a_medida_no_van_por_este_camino_las_muestra_el_recorrido():
+    # 29/12: antes llevaban su presentación con video; ahora las muestra el recorrido de fundas.
     pedido = {"consultas": [{"producto": "fundas", "modelo": "Clio"}], "tipo_solicitud": "consulta"}
     a, _ = agente([llamada("buscar_precio", "pedido", pedido), AIMessage("")])
     r = a.responder("hola, precio de fundas para clio\nen el taller")
-    assert "material_automatico" not in r.detalle and r.detalle["presentacion_automatica"] is True
+    assert "material_automatico" not in r.detalle and "presentacion_automatica" not in r.detalle
+    assert r.detalle["paso_de_fundas"]["paso"] == "dos"
 
 
 def test_si_pide_que_le_reenvien_el_material_sin_decir_video_se_reenvia():
@@ -933,6 +962,8 @@ def test_sin_material_mandado_el_aviso_de_reenvio_no_nombra_ninguno():
 # ---------- Re-prueba del 21/11: la presentación de las fundas a medida no se saltea ----------
 # Paso 2 del guion: con el modelo conocido va la presentación, una vez, con su video. Después de
 # ver colores y diseños (o el comparativo) el cliente pidió el precio y salió la cotización sola.
+# 29/12 (recorrido de fundas de Mateo): en lugar de esa presentación, antes de la primera cotización
+# de fundas se le muestran las opciones para su vehículo. Tampoco se saltean.
 
 FUNDAS_CLIO = {"consultas": [{"producto": "fundas", "modelo": "Clio"}], "tipo_solicitud": "consulta"}
 
@@ -941,32 +972,34 @@ def _textos(r):
     return [g.texto for g in r.globos if g.tipo == "texto"]
 
 
-def test_la_primera_cotizacion_de_fundas_a_medida_lleva_la_presentacion_con_su_video():
-    from agente.f7.partir import partir_respuesta_f7
-    from agente.f7.turno import PRESENTACION_FUNDAS
+LAS_DOS_OPCIONES = ["Tengo estas dos opciones para ofrecerte", "El diseño y color es a eleccion",
+                    "Cual de las dos opciones se adapta mas a lo que estas buscando?"]
 
+
+def test_antes_de_la_primera_cotizacion_de_fundas_se_muestran_las_opciones_con_su_video():
     a, _ = agente([llamada("buscar_precio", "pedido", FUNDAS_CLIO), AIMessage("")])
     r = a.responder("hola, precio de fundas para clio\nen el taller")
     assert r.error is None, r.error
-    assert tipos(r) == ["saludo", "texto", "texto", "multimedia", "cotizacion"]
-    assert piezas(r) == ["MP02"] and _textos(r) == partir_respuesta_f7(PRESENTACION_FUNDAS)
+    assert tipos(r) == ["saludo", "texto", "texto", "multimedia", "texto"]
+    assert piezas(r) == ["MP01"] and _textos(r) == LAS_DOS_OPCIONES
 
 
-def test_si_ya_vio_fotos_de_fundas_la_presentacion_igual_va_antes_de_cotizar():
+def test_si_ya_vio_fotos_de_fundas_las_opciones_igual_van_antes_de_cotizar():
     a, _ = agente([
         llamada("enviar_multimedia", "solicitudes", [{"producto": "fundas", "contenido": "colores"}]), AIMessage(""),
         llamada("buscar_precio", "pedido", FUNDAS_CLIO, ident="t2"), AIMessage(""),
     ])
     assert piezas(a.responder("en que colores vienen las fundas a medida?")) == ["MP04"]
     r = a.responder("tengo un clio, lo coloco en el taller. cuanto sale?")
-    assert tipos(r) == ["texto", "texto", "multimedia", "cotizacion"] and piezas(r) == ["MP02"]
+    assert tipos(r) == ["texto", "texto", "multimedia", "texto"] and piezas(r) == ["MP01"]
 
 
-def test_si_ya_se_presento_la_cotizacion_de_fundas_sale_sola():
-    a, _ = agente([AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
-                   llamada("buscar_precio", "pedido", FUNDAS_CLIO), AIMessage("")])
-    assert piezas(a.responder("hola, fundas para un clio")) == ["MP02"]
-    r = a.responder("lo coloco en el taller")
+def test_si_ya_se_le_mostraron_las_opciones_la_cotizacion_de_fundas_sale_sola():
+    a, _ = agente([llamada("buscar_precio", "pedido", FUNDAS_CLIO), AIMessage(""),
+                   llamada("buscar_precio", "pedido", FUNDAS_CLIO, ident="t2"), AIMessage("")])
+    assert piezas(a.responder("hola, fundas para un clio")) == []
+    assert piezas(a.responder("lo coloco en el taller")) == ["MP01"]
+    r = a.responder("cuanto salen las fundas a medida para el clio?")
     assert tipos(r) == ["cotizacion"]
 
 
@@ -1027,7 +1060,9 @@ def test_si_pregunta_los_horarios_y_el_modelo_no_los_dice_salen_igual():
     # R20: «qué horarios tienen? atienden sábados a la tarde?» y recibió solo la cotización.
     a, _ = agente([llamada("buscar_precio", "pedido", FUNDAS_CLIO), AIMessage("")])
     r = a.responder("hola, fundas para un clio, lo coloco en el taller. qué horarios tienen? atienden sábados a la tarde?")
-    assert tipos(r)[-2:] == ["cotizacion", "texto"] and r.globos[-1].texto == HORARIO
+    # 29/12: en lugar de la cotización van las dos opciones del recorrido; el horario sale antes,
+    # para que la pregunta de las opciones quede última.
+    assert _textos(r) == [HORARIO, *LAS_DOS_OPCIONES]
 
 
 def test_si_el_modelo_ya_dijo_el_horario_no_se_agrega_otra_vez():
@@ -1075,7 +1110,10 @@ PREGUNTA_DE_COMPARACION = "Cual de las dos opciones se adapta mas a lo que estas
 
 def test_el_guion_ya_no_manda_a_comparar_cuando_dicen_fundas():
     recorrido = leer_bloques()["recorrido"]
-    assert "sin más es fundas a medida" in recorrido
+    # 29/12 (recorrido de fundas): «fundas» sin más sigue siendo producto fundas. Qué opciones hay para
+    # su vehículo se lo muestra el flujo, después de que elige envío o taller.
+    assert "sin más, o «fundas a medida», sigue el recorrido de fundas desde el paso 2" in recorrido
+    assert "para buscar_precio es producto fundas" in recorrido
     assert "genérico no elige" not in recorrido and "compará ambas fundas" not in recorrido
 
 
@@ -1121,16 +1159,18 @@ def test_si_nombro_tapizado_o_pregunto_la_diferencia_ese_aviso_no_va(texto):
     assert "FUNDAS A MEDIDA" not in _sistema(modelo, 0)
 
 
-def test_si_el_modelo_igual_pide_el_comparativo_sale_la_presentacion_de_fundas_a_medida():
+def test_si_el_modelo_igual_pide_el_comparativo_no_sale_y_va_la_pregunta_de_envio_o_taller():
+    # 29/12 (recorrido de fundas): antes salía la presentación de fundas a medida con su video. Ahora
+    # el video lo muestra el recorrido después de elegir envío o taller: acá va esa pregunta.
     a, _ = agente([llamada("enviar_multimedia", "solicitudes", COMPARATIVO), AIMessage(PREGUNTA_DE_COMPARACION)])
 
     r = a.responder("Fundas para etios")
 
     assert r.error is None, r.error
-    assert piezas(r) == ["MP02"], "el video de presentación de fundas a medida, no el comparativo"
+    assert piezas(r) == [], "ni el comparativo ni el video de fundas a medida"
     textos = [g.texto for g in r.globos if g.tipo == "texto"]
-    assert any(t.startswith("Cada funda se realiza a medida") for t in textos)
-    assert not any("dos opciones" in t for t in textos)
+    assert textos == ["Hacemos envios a todo el pais y nuestro taller esta situado en CABA",
+                      "Quisieras la opción de envio o colocarlo en nuestro taller?"]
 
 
 def test_si_pregunta_la_diferencia_el_comparativo_y_su_pregunta_siguen_saliendo():
@@ -1147,7 +1187,12 @@ def test_si_el_modelo_compara_precios_y_el_cliente_solo_dijo_fundas_cotiza_solo_
                 "tipo_solicitud": "comparacion"}
     a, _ = agente([llamada("buscar_precio", "pedido", comparar), AIMessage("")])
 
+    # 29/12 (recorrido de fundas): en el taller primero ve las dos fundas. No se cotiza nada todavía.
     r = a.responder("precio de fundas para clio\nen el taller")
+    assert r.error is None, r.error
+    assert piezas(r) == ["MP01"] and not [g for g in r.globos if g.tipo == "cotizacion"]
+
+    r = a.responder("la primera")  # elige las fundas a medida: se cotizan solo esas
 
     assert r.error is None, r.error
     cotizacion = [g.texto for g in r.globos if g.tipo == "cotizacion"]
@@ -1176,8 +1221,9 @@ def test_si_el_modelo_pide_la_presentacion_de_las_dos_fundas_sale_solo_la_de_a_m
     r = a.responder("Fundas para etios")
 
     assert r.error is None, r.error
-    assert piezas(r) == ["MP02"]
+    assert piezas(r) == []  # 29/12: el video lo muestra el recorrido, después de elegir envío o taller
     assert not any("dos opciones" in g.texto for g in r.globos)
+    assert r.globos[-1].texto == "Quisieras la opción de envio o colocarlo en nuestro taller?"
 
 
 def test_si_pide_ver_todos_los_productos_sigue_saliendo_el_video_de_las_dos_fundas():
@@ -1247,6 +1293,11 @@ FUNDAS_CROSS = {"consultas": [{"producto": "fundas", "modelo": "Corolla Cross"}]
 ACLARACION_CROSS = "Para fundas, cuál de estas opciones corresponde a tu vehículo: Corolla o T-Cross?"
 
 
+# 29/12 (recorrido de fundas): lo que ve quien eligió envío y su vehículo no figura en tipo tapizado.
+SOLO_FUNDAS_A_MEDIDA = ["Este es el tipo de funda que podemos confeccionar para tu vehiculo",
+                        "Quisieras elegir el diseño y color o simplemente saber su valor ?"]
+
+
 def agente_con(planilla, respuestas):
     modelo = ModeloFalso(respuestas)
     leer = lambda titulos: [copy.deepcopy(h) for h in planilla if h["title"] in titulos]  # noqa: E731
@@ -1262,11 +1313,8 @@ def agente_con(planilla, respuestas):
 ])
 def test_la_aclaracion_de_precios_le_llega_al_cliente_que_solo_dijo_funda(planilla, cliente, pedido, del_modelo,
                                                                           esperado):
-    a, _ = agente_con(planilla, [
-        AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
-        llamada("buscar_precio", "pedido", pedido), AIMessage(del_modelo),
-    ])
-    a.responder(cliente)
+    a, _ = agente_con(planilla, [llamada("buscar_precio", "pedido", pedido), AIMessage(del_modelo)])
+    a.responder(cliente)  # la pregunta de envío o taller la hace el código (29/12)
 
     r = a.responder("Envío")
 
@@ -1278,12 +1326,13 @@ def test_la_aclaracion_de_precios_le_llega_al_cliente_que_solo_dijo_funda(planil
 
 def test_el_208_se_cotiza_al_elegir_envio_sin_preguntar_el_anio():
     # Conversación 14 (1/12): «fundas para 208» → «…208 GT o 208?». Desde el 17/12 se cotiza directo.
-    a, _ = agente_con(PLANILLA_208, [
-        AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
-        llamada("buscar_precio", "pedido", FUNDAS_208), AIMessage(""),
-    ])
+    a, _ = agente_con(PLANILLA_208, [llamada("buscar_precio", "pedido", FUNDAS_208), AIMessage("")])
     a.responder("Funda para 208")
+    # 29/12 (recorrido de fundas): con envío y sin tipo tapizado para ese vehículo, ve las fundas a
+    # medida con su video y la pregunta. No se le pregunta el año.
     r = a.responder("Envío")
+    assert _textos(r) == SOLO_FUNDAS_A_MEDIDA and piezas(r) == ["MP02"]
+    r = a.responder("el valor")
     cotizaciones = [g.texto for g in r.globos if g.tipo == "cotizacion"]
     assert len(cotizaciones) == 1 and "$150.000" in cotizaciones[0] and _textos(r) == []
 
@@ -1291,13 +1340,16 @@ def test_el_208_se_cotiza_al_elegir_envio_sin_preguntar_el_anio():
 def test_con_el_anio_que_se_pregunto_cotiza():
     con_anio = {"consultas": [{"producto": "fundas", "modelo": "Duster", "anio": 2019}], "tipo_solicitud": "consulta"}
     a, _ = agente_con(PLANILLA_DUSTER, [
-        AIMessage(PRESENTACION_FUNDAS + "\n\n" + PREGUNTA_MODALIDAD),
         llamada("buscar_precio", "pedido", FUNDAS_DUSTER), AIMessage(""),
         llamada("buscar_precio", "pedido", con_anio), AIMessage(""),
     ])
     a.responder("Funda para duster")
     assert _textos(a.responder("Envío")) == [ANIO_DE_TU_VEHICULO]
+    # 29/12 (recorrido de fundas): con el año, ve las fundas a medida; cuando pide el valor, se cotiza.
     r = a.responder("2019")
+    assert r.error is None, r.error
+    assert _textos(r) == SOLO_FUNDAS_A_MEDIDA and piezas(r) == ["MP02"]
+    r = a.responder("el valor")
     assert r.error is None, r.error
     cotizaciones = [g.texto for g in r.globos if g.tipo == "cotizacion"]
     assert len(cotizaciones) == 1 and "$170.000" in cotizaciones[0] and _textos(r) == []
