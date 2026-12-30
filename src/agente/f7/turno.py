@@ -31,7 +31,7 @@ from . import derivacion, envio, fundas
 from .herramientas import crear_herramientas
 from .multimedia import herramienta as multimedia
 from .local import ContextoTurno, Globo, SesionLocal
-from .modalidad import cambio_de_idea, nombra_la_modalidad, preparar_estado, puede_ser_eleccion
+from .modalidad import cambio_de_idea, nombra_la_modalidad, preparar_estado, puede_ser_eleccion, resolver_modalidad
 from .modalidad import respuesta_a_la_pregunta as modalidad_dicha_con_libertad
 from .partir import partir_respuesta_f7, separar_frases
 from .precios import herramienta as precios
@@ -415,6 +415,11 @@ class AgenteF7:
         # La modalidad que en un turno anterior leyó el modelo (ver más abajo) sigue valiendo mientras
         # el cliente no vuelva a nombrar el envío o el taller.
         leida = sesion.registro("turno").get("modalidad_leida") or {}
+        # Con cuál venía la charla antes de este mensaje (ver `cambio_la_modalidad`).
+        previa = leida.get("valor") if leida.get("epoca") == sesion.epoca else None
+        if humanos_previos:
+            previa = resolver_modalidad(humanos_previos[-HISTORIAL_HUMANO:], humanos_previos[-1],
+                                        tras_pregunta[:-1][-HISTORIAL_HUMANO:]) or previa
         if modalidad == "sin_confirmar" and leida.get("epoca") == sesion.epoca:
             # 29/12: también se puede cambiar esa («no puedo ir, me las mandas por envio?»).
             otra = cambio_de_idea(texto, leida.get("valor"))
@@ -436,6 +441,9 @@ class AgenteF7:
             responde_modalidad = modalidad_libre in ("caba", "envio")
         estado["responde_modalidad"] = responde_modalidad
         detalle["modalidad"] = modalidad
+        # 30/12: «sabes que mejor las coloco ahi»: había elegido envío y ahora elige el taller, o al revés.
+        cambio_la_modalidad = detalle["cambio_la_modalidad"] = (
+            previa in ("caba", "envio") and modalidad in ("caba", "envio") and modalidad != previa)
         # 29/12 (Mateo): el recorrido de fundas (ver fundas.py). El último paso que se le mostró al
         # cliente y el pedido de precio que quedó esperando su respuesta.
         recorrido = fundas.estado_de(sesion)
@@ -691,6 +699,21 @@ class AgenteF7:
                 directo = fundas.pedido_para(guardado, "fundas")
             elif paso_fundas == fundas.PASO_DOS:
                 eleccion = fundas.eleccion_de_las_dos(texto, recorrido.get("elegida"))
+                if eleccion is None and cambio_la_modalidad and fundas.solo_cambia_la_modalidad(texto):
+                    # 30/12: cambió entre envío y taller sin decir cuál de las dos quiere, y quedaba sin
+                    # respuesta. Las opciones ya las vio: va otra vez la pregunta.
+                    if not fundas.sin_medidas_para_enviar(guardado, contexto, lector):
+                        detalle["repite_cual_de_las_dos"] = True
+                        self.sesion.mandar("texto", fundas.PREGUNTA_DOS_OPCIONES)
+                        self.memoria.append(("human", texto))
+                        self.memoria.append(("ai", fundas.PREGUNTA_DOS_OPCIONES))
+                        return resultado()
+                    # Pasó al envío y no hay medidas de tipo tapizado: se le muestran solo las fundas a medida.
+                    directo = fundas.pedido_para(guardado, "tipo tapizado")
+            elif paso_fundas == fundas.PASO_ANIO:
+                # Con envío se le había preguntado el año. En el taller van las dos opciones igual.
+                if cambio_la_modalidad and fundas.solo_cambia_la_modalidad(texto):
+                    directo = fundas.pedido_para(guardado, "fundas")
             elif paso_fundas == fundas.PASO_SOLO:
                 quiere = fundas.respuesta_diseno_o_valor(texto)
                 if quiere == "diseno":
@@ -886,7 +909,8 @@ class AgenteF7:
             # taller quedaba en silencio. Si trae un dato nuevo, la pregunta se repite.
             previo = _plano(" ".join(humanos_previos))
             llano_cliente = _plano(texto)
-            dato_nuevo = (any(a not in previo for a in _RX_ANIO.findall(llano_cliente))
+            # 30/12: también si cambió entre envío y taller.
+            dato_nuevo = (cambio_la_modalidad or any(a not in previo for a in _RX_ANIO.findall(llano_cliente))
                           or bool(_RX_DICE_EL_VEHICULO.search(llano_cliente))
                           or any(rx.search(llano_cliente) and not rx.search(previo)
                                  for rx in _RX_AGREGA_PRODUCTO.values()))

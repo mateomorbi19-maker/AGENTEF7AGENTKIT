@@ -308,10 +308,80 @@ def test_si_no_puede_ir_al_taller_y_pide_que_se_las_manden_no_se_lo_vuelve_a_inv
     assert vio_solo_las_fundas(r) and sigue_atendiendo(a)
 
 
+# 30/12, conversación simulada de la Hilux: con las dos opciones a la vista pasó de envío a taller y no
+# recibió nada. El modelo repetía bien la pregunta, pero el mismo mensaje no sale dos veces en 90 segundos.
+
+@pytest.mark.parametrize("dice", [
+    "sabes que mejor las coloco ahi, justo viajo a buenos aires", "mejor voy al taller", "al final voy yo",
+    "prefiero ir al taller", "no mejor en el taller",
+])
+def test_si_pasa_al_taller_despues_de_ver_las_dos_se_le_repite_la_pregunta(dice):
+    a, m, r = hasta(fundas("gol trend"), "con envio")
+    assert vio_las_dos(r)
+    r = decir(a, m, dice)  # lo contesta el código, sin el modelo
+    assert textos(r) == [CUAL_DE_LAS_DOS] and piezas(r) == []
+    (cotizacion,) = cotizaciones(decir(a, m, "me gusta la segunda"))
+    assert "$539.242" in cotizacion and cotizacion.endswith(PREGUNTA_TALLER)
+
+
+@pytest.mark.parametrize("dice", ["mejor mandamelas", "uh no puedo ir, mandamelas", "mejor por envio", "no mejor envio"])
+def test_si_pasa_al_envio_despues_de_ver_las_dos_y_hay_medidas_se_le_repite_la_pregunta(dice):
+    a, m, r = hasta(fundas("gol trend"), "en el taller")
+    assert vio_las_dos(r)
+    r = decir(a, m, dice)
+    assert textos(r) == [CUAL_DE_LAS_DOS] and piezas(r) == []
+    (cotizacion,) = cotizaciones(decir(a, m, "la segunda"))
+    assert "$539.242" in cotizacion and not cotizacion.endswith(PREGUNTA_TALLER)
+
+
+def test_si_pasa_al_envio_y_no_hay_medidas_de_tipo_tapizado_ve_solo_las_fundas_a_medida():
+    # En el taller vio las dos. Con envío y sin medidas, el tipo tapizado no se le puede ofrecer.
+    a, m, r = hasta(fundas("clio"), "en el taller")
+    assert vio_las_dos(r)
+    assert vio_solo_las_fundas(decir(a, m, "mejor mandamelas"))
+    (cotizacion,) = cotizaciones(decir(a, m, "el valor"))
+    assert "$363.000" in cotizacion and not cotizacion.endswith(PREGUNTA_TALLER)
+
+
+def test_si_pasa_al_envio_y_las_medidas_dependen_del_anio_se_le_pregunta_al_elegir_el_tipo_tapizado():
+    a, m, r = hasta(fundas("ranger"), "en el taller")
+    assert vio_las_dos(r)
+    assert textos(decir(a, m, "mejor mandamelas")) == [CUAL_DE_LAS_DOS]
+    r = decir(a, m, "la segunda")
+    assert cotizaciones(r) == [] and "De qué año es tu" in textos(r)[-1]
+
+
+def test_si_pasa_al_taller_cuando_se_le_pregunto_el_anio_ve_las_dos_sin_tener_que_decirlo():
+    # El año hacía falta para saber si se le puede mandar el tipo tapizado. En el taller van las dos igual.
+    a, m, r = hasta(fundas("ranger"), "con envio")
+    assert textos(r) == ANIO_PARA_LAS_FUNDAS
+    assert vio_las_dos(decir(a, m, "mejor voy al taller"))
+
+
+def test_el_cambio_se_nota_tambien_si_la_primera_eleccion_la_habia_leido_el_modelo_y_ya_vio_las_dos():
+    m = ModeloFalso(())
+    a = AgenteF7(m, leer_hojas=lector)
+    decir(a, m, "hola, fundas para gol trend")
+    r = decir(a, m, "me queda comodo por mi laburo", precio(fundas("gol trend"), modalidad="caba"), AIMessage(""))
+    assert vio_las_dos(r) and a.sesion.registro("turno")["modalidad_leida"]["valor"] == "caba"
+    assert textos(decir(a, m, "mejor mandamelas")) == [CUAL_DE_LAS_DOS]
+
+
+@pytest.mark.parametrize("dice", [
+    "mejor voy al taller, lo pienso y te aviso", "mejor voy al taller el sabado", "mejor voy al taller y sumale alfombras",
+    "mejor voy al taller, cuanto tardan en colocarlas?",
+])
+def test_si_cambia_y_ademas_dice_otra_cosa_contesta_el_modelo_y_no_queda_en_silencio(dice):
+    a, m, _ = hasta(fundas("gol trend"), "con envio")
+    assert CUAL_DE_LAS_DOS in textos(decir(a, m, dice, AIMessage(CUAL_DE_LAS_DOS)))
+
+
 @pytest.mark.parametrize("dice", [
     "mejor mandamelas", "no puedo ir, mandamelas", "no puedo ir, me las mandas por envio?", "y si me las mandas?",
     "me las podes mandar?", "no tengo como ir, me la mandan?", "no soy de ahi, mandan a salta?",
     "estoy en cordoba, no puedo ir. hacen envio?", "me quedan lejos, me las pueden enviar?", "podes mandarmelas?",
+    # 30/12: también sin la coma después del «no».
+    "no mejor envio", "no mejor mandamelas", "no prefiero que me las manden", "prefiero el envio", "envio mejor",
 ])
 def test_habia_dicho_taller_y_pide_que_se_las_manden(dice):
     assert modalidad_confirmada(["fundas para gol trend", "en el taller", dice], dice) == "envio"
@@ -320,6 +390,11 @@ def test_habia_dicho_taller_y_pide_que_se_las_manden(dice):
 @pytest.mark.parametrize("dice", [
     "mejor las coloco ahi", "prefiero que me las coloquen ustedes", "al final voy yo", "mejor me acerco",
     "mejor paso por ahi y me las colocan",
+    # 30/12: seguían con envío, y la cotización salía con el precio y el texto del envío.
+    "prefiero ir al taller", "uh no, prefiero ir al taller", "prefiero ir para alla", "me conviene ir al taller",
+    "mejor ir al taller", "sabes que, voy a ir al taller", "voy a ir yo mejor", "al final voy a ir",
+    "no mejor en el taller", "no, en el taller mejor", "en el taller mejor", "mejor me las colocan ustedes",
+    "prefiero colocarlas ahi", "mejor colocadas ahi", "mejor las llevo a colocar ahi",
 ])
 def test_habia_dicho_envio_y_prefiere_el_taller(dice):
     assert modalidad_confirmada(["fundas para gol trend", "con envio", dice], dice) == "caba"
@@ -338,6 +413,17 @@ def test_habia_dicho_envio_y_prefiere_el_taller(dice):
     ("en el taller", "tenes fotos? mandamelas"), ("en el taller", "me conviene ir o que me las manden?"),
     ("en el taller", "las fundas mandamelas a salta y la alfombra la retiro yo en el taller"),
     ("en el taller", "si no puedo ir ese dia me avisan?"), ("en el taller", "me la mandas?"),
+    # 30/12
+    ("con envio", "no mejor la segunda"), ("con envio", "prefiero colocarlas yo"),
+    ("con envio", "mejor las coloco yo en casa"), ("con envio", "no voy a ir al taller"),
+    ("con envio", "mejor no voy al taller"), ("con envio", "voy a ir viendo los colores"),
+    ("con envio", "puedo ir al taller a verlas?"), ("con envio", "es mejor en el taller?"),
+    ("con envio", "es mejor en el taller"), ("con envio", "que es mejor ir al taller"),
+    ("con envio", "voy a ir a buscarlas al correo"), ("con envio", "prefiero ir pagando de a poco"),
+    ("con envio", "no se si voy a ir"), ("con envio", "me las colocan ustedes?"),
+    ("en el taller", "no mejor la primera"), ("en el taller", "no mejor mandame fotos"),
+    ("en el taller", "prefiero la primera"), ("en el taller", "es mejor el envio?"),
+    ("en el taller", "es mejor el envio"), ("en el taller", "no quiero envio"),
 ])
 def test_eso_no_es_cambiar_de_idea(antes, dice):
     esperada = "caba" if "taller" in antes else "envio"

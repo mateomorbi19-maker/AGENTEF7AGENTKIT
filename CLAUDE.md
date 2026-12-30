@@ -338,6 +338,19 @@ Cómo se probó: los 214 autos de la planilla por el recorrido entero sin el mod
 - «Me las mandan por correo a Mendoza?» en el primer mensaje contesta «Si, hacemos envios a Mendoza y a todo el pais» y no hace la pregunta de envío o taller (regla del 20/11). Es el único comienzo donde esa pregunta no sale enseguida.
 - Un auto que no está en ninguna lista: en el taller recibe la invitación directa, sin las dos opciones (MG 3); con envío pasa a Candela (Tiggo 4).
 
+## Cambio entre envío y taller (30/12)
+
+Mateo pidió ver «un par de conversaciones» simuladas con el guion nuevo: 5 charlas (26 mensajes, USD 0,22) contra el modelo real (`claude-sonnet-5-5`) y la planilla de diciembre, con `AgenteF7` directo. Cuatro bien. En la quinta (Hilux con envío) el cliente vio las dos opciones, escribió «sabes que mejor las coloco ahi, justo viajo a buenos aires» y no recibió nada. Mateo pidió corregirlo y subirlo a GitHub; el despliegue en Easypanel lo hace él. Transcripciones en `datos/simulacion-2026-12-30.json`.
+
+- **Por qué pasaba:** el modelo repetía bien la pregunta de las dos opciones, pero el mismo mensaje no sale dos veces en 90 segundos (regla del 25/11). En los dos sentidos, si el cliente contestaba rápido y sin preguntar nada.
+- **Ahora lo contesta el código, sin el modelo** (`cambio_la_modalidad` en `turno.py`), si el mensaje no trae otra cosa (`solo_cambia_la_modalidad` en `fundas.py`):
+  - ya vio las dos opciones: va otra vez «Cual de las dos opciones se adapta mas a lo que estas buscando?» y la cotización sale con la modalidad nueva;
+  - pasó al envío y su vehículo no figura en TIPO TAPIZADO: ve solo las fundas a medida (`sin_medidas_para_enviar`). Si depende del año, se le pregunta cuando elige tipo tapizado;
+  - con envío se le había preguntado el año y pasó al taller: ve las dos opciones, sin tener que decirlo.
+- Si el mensaje trae otra cosa (un día, otro producto, «te aviso»), contesta el modelo, y su respuesta sale aunque repita la anterior.
+- **Formas de decirlo** (`modalidad.py`): «prefiero ir al taller», «voy a ir yo mejor», «no mejor en el taller», «prefiero el envio» o «no mejor mandamelas» no se reconocían y la charla seguía con la modalidad anterior, también en la cotización. De 67 frases probadas se leían 47; ahora, 66 (queda afuera «mejor voy a colocarlas», que puede ser que las coloca el cliente). En los 502 mensajes distintos de las charlas guardadas no cambió ninguna lectura.
+- No cambia ninguna frase del guion. Pruebas en `tests/test_f7_combinaciones_29_12.py`; en total, 2.625 en verde. La charla de la Hilux se repitió con la planilla real y las respuestas que había dado el modelo; después de la corrección no se volvió a llamar al modelo real.
+
 ## Reglas del negocio (vienen del proyecto en n8n y siguen valiendo)
 
 - **El guion es contrato.** No cambiar el guion sin aprobación explícita de Mateo: frases, orden, requisitos, contenido, cierres y motivos de pase son contrato. El agente nuevo replica el comportamiento actual. Los extras del kit quedan apagados hasta que Mateo decida: tope diario, mails de aviso, leer fotos, visto azul y elegir la cantidad de globos.

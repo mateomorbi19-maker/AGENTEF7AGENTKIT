@@ -137,6 +137,11 @@ def _plano(texto) -> str:
     return " ".join("".join(c if c.isalnum() else " " for c in sin).split())
 
 
+def nombra_un_dia(texto) -> bool:
+    """¿Nombra un día o una hora? «Paso el sábado», «voy a las 10»."""
+    return bool(_RX_DIA_U_HORA.search(_plano(texto)))
+
+
 def con_la_pregunta(cotizacion) -> bool:
     """¿La última cotización dejó hecha la pregunta de la promo?
 

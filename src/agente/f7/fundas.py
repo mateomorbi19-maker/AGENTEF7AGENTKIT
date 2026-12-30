@@ -20,7 +20,8 @@ Cómo se reparte el trabajo:
 - `compuerta` corre dentro de buscar_precio, antes de cotizar: decide si toca mostrar un paso.
   No manda nada: deja el paso en `ContextoTurno.paso_de_fundas` y el turno lo muestra al final.
 - El turno contesta sin el modelo lo que es respuesta a una pregunta del recorrido (insistir con
-  el precio, elegir una de las dos, querer el valor o los diseños, elegir un diseño).
+  el precio, elegir una de las dos, querer el valor o los diseños, elegir un diseño) y el cambio
+  entre envío y taller antes de elegir.
 - `sin_material_no_pedido` frena el video de fundas que el modelo mande por su cuenta: el video
   lo muestra el recorrido.
 
@@ -35,6 +36,7 @@ import unicodedata
 
 from .modalidad import nombra_la_modalidad
 from .precios import herramienta as precios
+from .precios import promo
 from .precios.motor import PRODUCTOS, es_pregunta_de_anio, leer_hoja
 from .precios.salida_agente import derivar_en_vez_de_repetir
 from .precios.vehiculos import TEXTO_SIN_MEDIDAS, solo_nombra_vehiculos, tokens
@@ -343,6 +345,15 @@ def eleccion_de_las_dos(texto, antes: str | None = None) -> str | None:
     return "las dos" if _RX_PIDE_PRECIO.search(llano) else None
 
 
+def solo_cambia_la_modalidad(texto) -> bool:
+    """«Sabés qué, mejor las coloco ahí», «al final mandámelas»: además de eso no dice ni pide nada.
+
+    Que el mensaje cambia entre envío y taller ya lo vio el turno. Si trae otra cosa (otro producto, el
+    vehículo, un día, «te aviso»), lo contesta el modelo.
+    """
+    return _respuesta_corta(texto) and not _pregunto_otra_cosa(texto) and not promo.nombra_un_dia(texto)
+
+
 def respuesta_diseno_o_valor(texto) -> str | None:
     """A «Quisieras elegir el diseño y color o simplemente saber su valor ?»: «diseno», «valor» o None.
 
@@ -435,6 +446,13 @@ def _figura(seco) -> tuple[str, str | None]:
             continue  # otra aclaración: el vehículo está en la hoja
         return "no", None  # sin medidas, sin precio, o algo que el cliente no puede resolver
     return ("anio", pregunta) if pregunta else ("si", None)
+
+
+def sin_medidas_para_enviar(pedido, ctx, leer_hojas=None) -> bool:
+    """Con envío, ¿su vehículo no figura en TIPO TAPIZADO? Ahí van solo las fundas a medida (Mateo, 29/12)."""
+    if ctx.modalidad_confirmada != "envio":
+        return False
+    return _figura(precios.en_seco(_solo(pedido, "tipo tapizado"), ctx, leer_hojas=leer_hojas))[0] == "no"
 
 
 def _con_el_anio_del_cliente(pedido: dict, texto) -> dict | None:

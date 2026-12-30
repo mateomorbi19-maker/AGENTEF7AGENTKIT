@@ -64,6 +64,9 @@ _PREGUNTA = _c(r"[?¿]")
 _CONSULTA = _c(r"\b(?:hacen|hacias|cuanto|cuesta|tarda|donde|que costo|se puede|pueden enviar|saber)\b")
 _NEGACION = _c(r"\b(?:no|nunca|tampoco)\b")
 _MULETILLA = _c(r"^(?:bueno|dale|ok|perfecto|entonces|mejor|al final)\s+")
+# 30/12: «no mejor en el taller», «uh no prefiero el envio», sin la coma. Ese «no» corrige lo que dijo
+# antes; no niega lo que sigue.
+_NO_DE_ARRANQUE = _c(r"^(?:(?:uh|uy|ah|ay|eh|che|perdon|disculpa)\s+)*no\s+(?=(?:mejor|prefiero|al final)\b)")
 
 # Elecciones de envío: las primeras se prueban sobre «simple», el resto sobre «f».
 _ENVIO_SIMPLE = [
@@ -349,7 +352,7 @@ def _trozos(texto: str):
     """Los trozos del mensaje (sin tildes), con el dato de si cada uno cerró con «?»."""
     for parte in _PERO.split(_llano(texto)):
         for m in _R_TROZO.finditer(parte):
-            f = _ESPACIOS.sub(" ", _js_trim(m.group(1)))
+            f = _NO_DE_ARRANQUE.sub("", _ESPACIOS.sub(" ", _js_trim(m.group(1))))
             if f:
                 yield f, "?" in m.group(2) or "¿" in f
 
@@ -409,13 +412,29 @@ _C_NO_PUEDE_IR = _c(
 _C_OTRA_COSA = re.compile(_R_OTRA_COSA.pattern + "|" + _c(
     r"\b(?:medidas|opciones|muestras?|datos|cbu|alias|cuenta|factura|comprobante|horarios?|ficha|lista|whatsapp|wsp|wpp"
     r"|mail|email|correo electronico)\b").pattern, _A)
+# «Es mejor en el taller» compara, no elige.
+_NO_ES = r"(?<!\ses\s)(?<!^es\s)"
 _C_AL_TALLER = _c(
-    r"\bl[oa]s?\s+(?:coloco|colocamos|llevo|llevamos|instalo|pongo)\s+(?:ahi|alla|con ustedes)\b"
+    r"\bl[oa]s?\s+(?:coloco|colocamos|llevo|llevamos|instalo|pongo)\s+(?:a\s+(?:colocar|poner|instalar)\s+)?"
+    r"(?:ahi|alla|con ustedes)\b"
     r"|\bque\s+(?:ustedes\s+)?(?:me\s+)?l[oa]s?\s+(?:coloquen|pongan|instalen)\b"
     r"|\bvoy\s+(?:yo|para\s+(?:ahi|alla)|ahi|alla|al local|personalmente|directamente)\b"
     r"|\b(?:mejor|al final|prefiero|entonces)\s+(?:voy|me acerco)\Z"
     r"|\bme\s+acerco\s+(?:yo|ahi|hasta ahi|al local)\b"
     r"|(?<!te\s)(?<!les\s)\bpaso\s+(?:yo\s+)?por\s+(?:ahi|alla|el local)\b"
+    # 30/12: «prefiero ir al taller», «voy a ir yo mejor», «en el taller mejor», «prefiero colocarlas ahí»,
+    # «mejor me las colocan ustedes». La charla seguía con envío.
+    r"|" + _NO_ES + r"\b(?:mejor|prefiero|al final|conviene(?:\s+mas)?|voy\s+a|vamos\s+a)\s+"
+    r"(?:ir|pasar|acercarme|acercarnos)\s+(?:yo\s+)?"
+    r"(?:(?:al|por\s+el)\s+(?:taller|local)|a\s+caba|(?:(?:para|por)\s+)?(?:ahi|alla)|personalmente)\b"
+    r"|\bvoy\s+a\s+ir(?:\s+yo)?(?:\s+mejor)?\Z"
+    r"|" + _NO_ES + r"\b(?:mejor|prefiero|al final)\s+(?:en|al)\s+(?:(?:el|su|tu)\s+)?(?:taller|local)\b"
+    r"|\b(?:en|al)\s+(?:(?:el|su|tu)\s+)?(?:taller|local)\s+mejor\Z"
+    r"|\b(?:mejor|prefiero|al final)\s+coloca(?:d[oa]s?|rl[oa]s?)\s+(?:ahi|alla|con ustedes)\b"
+    r"|\bme\s+l[oa]s?\s+(?:colocan|ponen|instalan)\s+(?:ustedes|ahi|alla)\b"
+)
+_C_AL_ENVIO = _c(
+    _NO_ES + r"\b(?:mejor|prefiero|al final)\s+(?:(?:el|con|por)\s+)+envio\b|^(?:(?:el|con|por)\s+)*envio\s+mejor\Z"
 )
 _C_AL_CORREO = _c(r"\b(?:correo|sucursal|andreani|encomienda|terminal|casa)\b")
 
@@ -435,7 +454,7 @@ def cambio_de_idea(texto: object, elegida: object) -> str | None:
             and not _DUDA_DIRECTA.search(f) and not es_pregunta for f, es_pregunta in trozos) else None
     motivo = any(_C_NO_PUEDE_IR.search(f) for f, _ in trozos)
     anterior = ""
-    for f, _ in trozos:
+    for f, es_pregunta in trozos:
         # «tenes fotos? mandamelas»: lo que pide puede estar en el trozo de antes.
         otra_cosa = _C_OTRA_COSA.search(f) or _C_OTRA_COSA.search(anterior)
         anterior = f
@@ -443,7 +462,7 @@ def cambio_de_idea(texto: object, elegida: object) -> str | None:
         if otra_cosa or _NEGACION.search(sin_motivo) or _DUDA_DIRECTA.search(f):
             continue
         if _C_MANDEN_LAS.search(f) or (_C_MANDEN.search(f) and (motivo or _C_ADONDE.search(f))) or (
-                motivo and _R_ENVIO.search(sin_motivo)):
+                motivo and _R_ENVIO.search(sin_motivo)) or (_C_AL_ENVIO.search(f) and not es_pregunta):
             return "envio"
     return None
 
@@ -513,7 +532,7 @@ def resolver_modalidad(historial_humano: object, texto_actual: object, tras_preg
         # («cuánto sale? lo coloco en el taller»).
         segmentado = _TRAS_PREGUNTA.sub(_cortar_tras_pregunta, segmentado)
         for fragmento in _FRAGMENTOS.split(segmentado):
-            f = _ESPACIOS.sub(" ", _js_trim(fragmento))
+            f = _NO_DE_ARRANQUE.sub("", _ESPACIOS.sub(" ", _js_trim(fragmento)))
             # Corrección del 20/11: lo que sigue a «decime si» o «saber si» es una pregunta.
             indirecta = _PREGUNTA_INDIRECTA.search(f)
             if indirecta:
