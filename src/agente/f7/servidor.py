@@ -16,7 +16,7 @@ Variables propias de F7 (además de las del kit):
                            («1,4»: WhatsApp y Messenger). Sin poner: la 1 (el WhatsApp
                            de F7). Vacía: todas las de la cuenta.
     F7_BANDEJAS_AL_ACTIVAR las que se suman recién cuando un dueño manda «activar», separadas
-                           por coma. Sin poner: la 4 (Messenger). Vacía: ninguna.
+                           por coma. Sin poner: la 4 y la 5 (Messenger e Instagram). Vacía: ninguna.
     F7_MEDIA_DIR           la carpeta de fotos y videos. Sin poner: recursos/f7-media.
     F7_DUENOS              los contactos de Chatwoot que pueden apagar y prender el agente
                            escribiendo «apagar» o «activar», separados por coma. Sin poner:
@@ -39,8 +39,8 @@ from .produccion import AtencionF7
 BANDEJA_DE_F7 = "1"
 # Los contactos de WhatsApp de Mateo (1), Melanie (2) y Alan (3) en la cuenta 1 de Chatwoot.
 DUENOS_DE_F7 = "1,2,3"
-# Messenger: espera a que un dueño mande «activar» (30/12).
-BANDEJAS_AL_ACTIVAR = "4"
+# Messenger (4) e Instagram (5): esperan a que un dueño mande «activar» (30/12).
+BANDEJAS_AL_ACTIVAR = "4,5"
 CARPETA_DE_MEDIA = RAIZ / "recursos" / "f7-media"
 
 

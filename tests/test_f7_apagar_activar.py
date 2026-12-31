@@ -348,7 +348,7 @@ def test_si_no_se_puede_guardar_messenger_no_se_suma():
 
 def test_las_bandejas_que_se_suman_por_defecto_y_por_variable(monkeypatch):
     monkeypatch.delenv("F7_BANDEJAS_AL_ACTIVAR", raising=False)
-    assert bandejas_al_activar() == BANDEJAS_AL_ACTIVAR == "4"
+    assert bandejas_al_activar() == BANDEJAS_AL_ACTIVAR == "4,5"  # Messenger e Instagram
     monkeypatch.setenv("F7_BANDEJAS_AL_ACTIVAR", " 4,7 ")
     assert bandejas_al_activar() == "4,7"
     monkeypatch.setenv("F7_BANDEJAS_AL_ACTIVAR", "")
@@ -357,7 +357,8 @@ def test_las_bandejas_que_se_suman_por_defecto_y_por_variable(monkeypatch):
 
 @pytest.mark.parametrize("guardado, activo, bandeja", [
     ("activo", True, "1"),      # como está hoy en producción: lo prendió la versión anterior
-    ("activo:4", True, "1,4"),  # después de un «activar»
+    ("activo:4,5", True, "1,4,5"),  # después de un «activar»
+    ("activo:4", True, "1,4"),  # un «activar» de cuando Instagram no existía: espera el suyo
     ("apagado", False, "1"),
     (None, True, "1"),          # una base nueva
 ])
@@ -375,5 +376,30 @@ def test_el_servidor_arranca_como_quedo_guardado(monkeypatch, guardado, activo, 
         salud = web.get("/salud").json()
         ajeno = mandar(web, "hola", conversacion=500, quien=CLIENTE, inbox={"id": 3})
 
-    assert (salud["activo"], salud["bandeja"], salud["se_suman_al_activar"]) == (activo, bandeja, "4")
+    assert (salud["activo"], salud["bandeja"], salud["se_suman_al_activar"]) == (activo, bandeja, "4,5")
     assert ajeno == "ignorado"
+
+
+def test_activar_suma_messenger_e_instagram_y_apagar_corta_los_dos(monkeypatch):
+    """Pedido de Mateo del 30/12: con «activar» el agente empieza a atender en los dos."""
+    monkeypatch.delenv("F7_BANDEJAS_AL_ACTIVAR", raising=False)
+    canal = canal_con_duenos(bandeja_id="1", al_activar=bandejas_al_activar())
+    servicio, canal, almacen, _, _ = atencion([AIMessage("En qué te puedo ayudar?")], canal=canal)
+
+    with servidor(servicio, canal) as web:
+        assert mandar(web, "hola", conversacion=500, quien=CLIENTE, inbox={"id": 5}) == "ignorado"
+        mandar(web, "activar")
+        assert esperar(lambda: canal.mandado() == [("texto", ACK_ACTIVAR)])
+        assert web.get("/salud").json()["bandeja"] == "1,4,5"
+        assert almacen.leer_ajuste("agente") == "activo:4,5"
+
+        # Un cliente de Instagram ya recibe su respuesta; la bandeja de pruebas sigue afuera.
+        assert mandar(web, "hola", conversacion=501, quien=CLIENTE, inbox={"id": 5}) == "recibido"
+        assert esperar(lambda: canal.mandado("501") == [("texto", SALUDO_INICIAL), ("texto", "En qué te puedo ayudar?")])
+        assert mandar(web, "hola", conversacion=502, quien=CLIENTE, inbox={"id": 3}) == "ignorado"
+
+        mandar(web, "apagar")
+        assert esperar(lambda: canal.mandado()[-1] == ("texto", ACK_APAGAR))
+        assert web.get("/salud").json()["bandeja"] == "1"
+        for bandeja in (4, 5):
+            assert mandar(web, "hola", conversacion=503, quien=CLIENTE, inbox={"id": bandeja}) in ("ignorado", "apagado")

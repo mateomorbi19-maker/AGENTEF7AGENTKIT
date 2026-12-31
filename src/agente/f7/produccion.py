@@ -187,8 +187,8 @@ class AtencionF7:
     # Pedido de Mateo del 24/12: los dueños apagan y prenden el agente escribiéndole por WhatsApp.
     # Vale para todas las conversaciones y todas las bandejas, y se guarda en la base: un
     # reinicio o un despliegue no lo vuelve a prender.
-    # 30/12: los dueños lo prueban por WhatsApp y «activar» suma Messenger. En la base queda
-    # «apagado», «activo» (las bandejas de siempre) o «activo:4» (y además esa).
+    # 30/12: los dueños lo prueban por WhatsApp y «activar» suma Messenger e Instagram. En la
+    # base queda «apagado», «activo» (las bandejas de siempre) o «activo:4,5» (y además esas).
 
     def apagado(self) -> bool:
         """Si el agente está apagado por los dueños. Si la base no contesta, sigue atendiendo."""

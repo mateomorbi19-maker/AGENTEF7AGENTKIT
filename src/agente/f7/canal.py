@@ -2,8 +2,8 @@
 
 El kit sabe recibir, contestar texto y poner la etiqueta del traspaso. F7 además:
 
-- atiende solo las bandejas de F7 (WhatsApp y, cuando un dueño manda «activar», Messenger): la cuenta
-  tiene otra, de pruebas;
+- atiende solo las bandejas de F7 (WhatsApp y, cuando un dueño manda «activar», Messenger e
+  Instagram): la cuenta tiene otra, de pruebas;
 - deja pasar «borrar» aunque la charla esté con «humano»: es lo que la reactiva;
 - manda fotos y videos como adjuntos, sin pie de foto;
 - al pasar la charla a Candela la abre y se la asigna, además de la etiqueta;
@@ -59,7 +59,7 @@ def _limpio(valor: str) -> str:
 
 
 class ChatwootF7(Chatwoot):
-    """Las bandejas de F7 en Chatwoot: la de WhatsApp y las que se sumen (Messenger)."""
+    """Las bandejas de F7 en Chatwoot: la de WhatsApp y las que se sumen (Messenger, Instagram)."""
 
     def __init__(
         self,
@@ -75,7 +75,7 @@ class ChatwootF7(Chatwoot):
         super().__init__(url=url, token=token, cuenta_id=cuenta_id, etiqueta_humano=etiqueta_humano)
         # Las bandejas que se atienden siempre: una («1») o varias («1,4»). Vacío = todas las de la cuenta.
         self._siempre = bandejas_de(bandeja_id)
-        # Las que esperan a que un dueño mande «activar» (30/12: Messenger). Si ya se atienden todas, ninguna.
+        # Las que esperan a que un dueño mande «activar» (30/12: Messenger e Instagram). Si ya se atienden todas, ninguna.
         self.al_activar = tuple(b for b in bandejas_de(al_activar) if b not in self._siempre) if self._siempre else ()
         self.sumar(())
         # A quién se le asigna la charla en un pase: Candela (usuario 3 de Chatwoot).
