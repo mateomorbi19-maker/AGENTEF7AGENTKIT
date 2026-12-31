@@ -32,8 +32,10 @@ from test_f7_precios import contexto, globos, pedido, sin_importes  # noqa: E402
 from test_f7_turno import ModeloFalso, llamada  # noqa: E402
 
 EN_DICIEMBRE = dt.datetime(2026, 12, 15, 11, tzinfo=promo.ARGENTINA)
-ULTIMO_SEGUNDO = dt.datetime(2026, 12, 31, 23, 59, 59, tzinfo=promo.ARGENTINA)
-PRIMERO_DE_ENERO = dt.datetime(2027, 1, 1, 0, 0, tzinfo=promo.ARGENTINA)
+# 31/12 (Mateo): los dueños la extendieron un día. Antes terminaba el 31/12 a la medianoche.
+ANIO_NUEVO = dt.datetime(2027, 1, 1, 0, 0, tzinfo=promo.ARGENTINA)
+ULTIMO_SEGUNDO = dt.datetime(2027, 1, 1, 23, 59, 59, tzinfo=promo.ARGENTINA)
+DOS_DE_ENERO = dt.datetime(2027, 1, 2, 0, 0, tzinfo=promo.ARGENTINA)
 
 _ENC = ["Marca y Modelo de vehículo", "Juego completo (5 plazas)", "", "", "2 ASIENTOS INDIVIDUALES", ""]
 _MEDIOS = ["", "EFECTIVO", "TRANSFERENCIA", "CREDITO", "EFECTIVO", "TRANF"]
@@ -61,27 +63,27 @@ PREGUNTA_ENVIO = "Quisieras aprovechar el valor en transferencia o en 3 cuotas?"
 FUNDAS_TALLER = (
     "El juego completo de fundas en cuero automotor y a medida tiene un valor de $330.000 encargando tu trabajo "
     "con una seña en transferencia y el restante en su colocación EN EFECTIVO (abonas en dos partes)\n\n"
-    "VALOR PROMOCIONAL HASTA EL 31 de DICIEMBRE\n\n"
+    "VALOR PROMOCIONAL HASTA EL 1 de ENERO\n\n"
     "También podes abonar en 3 cuotas de $142.451 cada una los dias miércoles , viernes y sábado")
 TAPIZADO_TALLER = (
     "El juego de fundas tipo tapizado a medida y en cuero automotor COMPLETO tiene un valor de $490.000 en el "
     "modelo que elijas\n\n"
     "Encargando tus fundas con una seña en transferencia y abonando el restante en su colocación EN EFECTIVO "
     "(se abona en dos partes)\n\n"
-    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE\n\n"
+    "VALOR PROMOCIONAL HASTA EL 1 de ENERO\n\n"
     "También podes abonar en 3 cuotas de $211.468 cada una los dias miércoles viernes y sábado")
 FUNDAS_ENVIO = (
     "El juego completo de fundas en cuero automotor y a medida tiene un valor de $363.000 en el diseño y color "
     "que elijas.\n\n"
     "Abonando EN TRANSFERENCIA con una seña en el encargo y el restante previo a su envio.(abonas en dos partes)\n\n"
     "También podes abonar en 3 cuotas por un valor de $142.451 cada una los días miércoles, viernes y sábado\n\n"
-    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE")
+    "VALOR PROMOCIONAL HASTA EL 1 de ENERO")
 TAPIZADO_ENVIO = (
     "El juego completo de fundas TIPO TAPIZADO en cuero automotor tiene un valor de $539.242 en el diseño y color "
     "que elijas.\n\n"
     "Abonando EN TRANSFERENCIA con una seña en el encargo y el restante previo a su envio.(abonas en dos partes)\n\n"
     "También podes abonar en 3 cuotas de $211.468 cada una los dias miércoles viernes y sábado\n\n"
-    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE")
+    "VALOR PROMOCIONAL HASTA EL 1 de ENERO")
 
 
 def para(texto: str, vehiculo: str) -> str:
@@ -114,8 +116,9 @@ def motor(consultas, modalidad, tipo="consulta", metodo=None, promo_activa=True)
 
 # --- Cuándo rige ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("momento, rige", [(EN_DICIEMBRE, True), (ULTIMO_SEGUNDO, True), (PRIMERO_DE_ENERO, False)])
-def test_la_promo_rige_hasta_el_31_de_diciembre_inclusive_en_hora_argentina(monkeypatch, momento, rige):
+@pytest.mark.parametrize("momento, rige", [(EN_DICIEMBRE, True), (ANIO_NUEVO, True), (ULTIMO_SEGUNDO, True),
+                                           (DOS_DE_ENERO, False)])
+def test_la_promo_rige_hasta_el_1_de_enero_inclusive_en_hora_argentina(monkeypatch, momento, rige):
     monkeypatch.setattr(promo, "ahora", lambda: momento)
     assert promo.vigente() is rige
     assert planilla.planilla_vigente() == (promo.SHEET_ID if rige else planilla.SHEET_ID)
@@ -125,7 +128,7 @@ def test_la_planilla_se_baja_de_la_que_rige(monkeypatch):
     pedidas = []
     monkeypatch.setattr(planilla, "bajar_xlsx", lambda sheet_id: pedidas.append(sheet_id) or b"")
     monkeypatch.setattr(planilla, "hojas_desde_xlsx", lambda contenido, titulos: [])
-    for momento in (EN_DICIEMBRE, PRIMERO_DE_ENERO):
+    for momento in (EN_DICIEMBRE, DOS_DE_ENERO):
         monkeypatch.setattr(promo, "ahora", lambda m=momento: m)
         planilla.leer_hojas(["Fundas a medida"])
     assert pedidas == [promo.SHEET_ID, planilla.SHEET_ID]
@@ -242,8 +245,23 @@ def test_lo_que_no_es_un_juego_completo_sale_como_siempre(consultas, modalidad):
     assert con["pregunta_comercial_incluida"] is (modalidad == "caba")
 
 
-def test_desde_el_primero_de_enero_vuelve_el_texto_de_siempre(monkeypatch):
-    monkeypatch.setattr(promo, "ahora", lambda: PRIMERO_DE_ENERO)
+def test_el_1_de_enero_sigue_el_valor_promocional_con_su_pregunta(monkeypatch):
+    # Pedido de Mateo del 31/12: «que los valores promocionales son hasta el 1 de enero».
+    monkeypatch.setattr(promo, "ahora", lambda: ULTIMO_SEGUNDO)
+    r, ctx = cotizacion([{"producto": "tipo tapizado", "modelo": "Cronos"}], "envio")
+    assert globos(ctx) == [("cotizacion", para(TAPIZADO_ENVIO, "Cronos")), ("cotizacion", PREGUNTA_ENVIO)]
+
+
+def test_ningun_texto_de_la_promo_nombra_el_31_de_diciembre():
+    textos = (promo.FUNDAS_TALLER, promo.TAPIZADO_TALLER, promo.FUNDAS_ENVIO, promo.TAPIZADO_ENVIO)
+    assert all(t.count("VALOR PROMOCIONAL HASTA EL 1 de ENERO") == 1 for t in textos)
+    # Tampoco lo que lee el modelo: si le preguntan hasta cuándo es, tiene que decir la fecha nueva.
+    assert "hasta el 1 de enero inclusive" in promo.AVISO_PROMPT
+    assert not any("diciembre" in t.lower() or "31" in t for t in (*textos, promo.AVISO_PROMPT))
+
+
+def test_desde_el_2_de_enero_vuelve_el_texto_de_siempre(monkeypatch):
+    monkeypatch.setattr(promo, "ahora", lambda: DOS_DE_ENERO)
     r, ctx = cotizacion([{"producto": "fundas", "modelo": "Gol Trend"}], "envio")
     assert globos(ctx) == [("cotizacion", COTIZACION_FUNDAS_ENVIO.format(importe="$363.000",
                                                                          vehiculo=" para tu Gol Trend"))]
@@ -258,9 +276,10 @@ def test_el_prompt_avisa_la_promo_y_su_planilla_solo_mientras_rige(monkeypatch):
     p = ensamblar_prompt(entrada, bloques, "2026-12-15T11:00:00.000-03:00", {})["prompt_ensamblado"]
     assert promo.AVISO_PROMPT in p and promo.SHEET_ID in p and planilla.SHEET_ID not in p
     assert PREGUNTA_TALLER in p and PREGUNTA_ENVIO in p
-    monkeypatch.setattr(promo, "ahora", lambda: PRIMERO_DE_ENERO)
-    p = ensamblar_prompt(entrada, bloques, "2027-01-01T00:00:00.000-03:00", {})["prompt_ensamblado"]
-    assert "PROMO DE DICIEMBRE" not in p and promo.SHEET_ID not in p and planilla.SHEET_ID in p
+    monkeypatch.setattr(promo, "ahora", lambda: DOS_DE_ENERO)
+    p = ensamblar_prompt(entrada, bloques, "2027-01-02T00:00:00.000-03:00", {})["prompt_ensamblado"]
+    assert "PROMO VIGENTE" not in p and "promocional" not in p.lower()
+    assert promo.SHEET_ID not in p and planilla.SHEET_ID in p
 
 
 # --- La respuesta a la pregunta de la cotización (decisión de Mateo del 1/12) ------------------

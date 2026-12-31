@@ -9,8 +9,8 @@ el valor calculado de las fórmulas.
 
 Sin caché: cada consulta baja la planilla de nuevo, como hoy.
 
-Promo de diciembre (pedido de Mateo del 1/12/2026): hasta el 31/12 inclusive se baja la copia
-con los valores promocionales (`promo.SHEET_ID`); desde el 1/1/2027, otra vez la oficial.
+Promo de diciembre (pedido de Mateo del 1/12/2026): hasta el 1/1/2027 inclusive se baja la copia
+con los valores promocionales (`promo.SHEET_ID`); desde el 2/1/2027, otra vez la oficial.
 
 Diferencias con n8n (el XLSX no trae todo lo de la API):
 - No trae los gid: se valida el título exacto de cada hoja y el gid se toma

@@ -469,7 +469,7 @@ def _ejecutar(pedido, contexto: ContextoTurno, leer_hojas, memoria: dict | None 
             hojas.append(PRODUCTOS["fundas"])
         sheets = leer_hojas(hojas)
         # Corrección del 20/11 (campaña de pruebas): el motor recibe las opciones ya ofrecidas.
-        # 1/12: hasta el 31/12 el juego completo de fundas y tipo tapizado va con los textos de la promo.
+        # 1/12: mientras rige la promo, el juego completo de fundas y tipo tapizado va con sus textos.
         # 8/12: el vehículo se nombra como lo escribió el cliente en sus mensajes.
         res = cotizar(entrada, sheets, _ahora_iso(), _ya_ofrecidas(memoria),
                       cabina_cliente=_cabina_del_turno(contexto.texto_cliente), promo=promo.vigente(),

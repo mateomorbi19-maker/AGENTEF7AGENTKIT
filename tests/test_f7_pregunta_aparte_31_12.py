@@ -5,7 +5,7 @@ transferencia o en 3 cuotas?» en un solo mensaje. Lo quiere en dos: «que ese m
 está, pero que esa última pregunta esté en otro mensaje aparte (…) así parece más natural y no un
 choclo enorme. (…) todas las veces que se envíe una cotización y se haga esa pregunta».
 
-Vale para las dos preguntas de cierre: la del envío, que rige hasta el 31/12 con la promo, y la del
+Vale para las dos preguntas de cierre: la del envío, que rige mientras dura la promo, y la del
 taller («Quisieras visitarnos…»), que sigue siempre. Lo que ya decían los textos está probado en
 test_f7_promo_diciembre.py y test_f7_recorrido_de_fundas.py. No sale a internet ni gasta tokens.
 """
@@ -53,7 +53,7 @@ def test_como_la_de_melanie_con_envio(diciembre):
     r = decir(a, m, "la segunda")
     cotizacion, pregunta = mensajes(r)
     assert cotizacion == para(TAPIZADO_ENVIO, "Gol Trend")
-    assert cotizacion.endswith("VALOR PROMOCIONAL HASTA 31 de DICIEMBRE")
+    assert cotizacion.endswith("VALOR PROMOCIONAL HASTA EL 1 de ENERO")
     assert pregunta == "Quisieras aprovechar el valor en transferencia o en 3 cuotas?"
 
 

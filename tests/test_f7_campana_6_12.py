@@ -32,7 +32,7 @@ from test_f7_promo_diciembre import (  # noqa: E402
     EN_DICIEMBRE,
     PREGUNTA_ENVIO,
     PREGUNTA_TALLER,
-    PRIMERO_DE_ENERO,
+    DOS_DE_ENERO,
 )
 from test_f7_turno import (  # noqa: E402
     COMPARATIVO,
@@ -79,19 +79,19 @@ FUNDAS_ENVIO = (
     "que elijas.\n\n"
     "Abonando EN TRANSFERENCIA con una seña en el encargo y el restante previo a su envio.(abonas en dos partes)\n\n"
     "También podes abonar en 3 cuotas por un valor de $142.451 cada una los días miércoles, viernes y sábado\n\n"
-    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE")
+    "VALOR PROMOCIONAL HASTA EL 1 de ENERO")
 TAPIZADO_ENVIO = (
     "El juego completo de fundas TIPO TAPIZADO en cuero automotor tiene un valor de $539.242{v} en el diseño y "
     "color que elijas.\n\n"
     "Abonando EN TRANSFERENCIA con una seña en el encargo y el restante previo a su envio.(abonas en dos partes)\n\n"
     "También podes abonar en 3 cuotas de $211.468 cada una los dias miércoles viernes y sábado\n\n"
-    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE")
+    "VALOR PROMOCIONAL HASTA EL 1 de ENERO")
 TAPIZADO_TALLER = (
     "El juego de fundas tipo tapizado a medida y en cuero automotor COMPLETO tiene un valor de $490.000{v} en el "
     "modelo que elijas\n\n"
     "Encargando tus fundas con una seña en transferencia y abonando el restante en su colocación EN EFECTIVO "
     "(se abona en dos partes)\n\n"
-    "VALOR PROMOCIONAL HASTA 31 de DICIEMBRE\n\n"
+    "VALOR PROMOCIONAL HASTA EL 1 de ENERO\n\n"
     "También podes abonar en 3 cuotas de $211.468 cada una los dias miércoles viernes y sábado")
 
 
@@ -231,7 +231,7 @@ def test_cada_cotizacion_nombra_su_vehiculo_aunque_valga_lo_mismo(diciembre):
 
 
 def test_desde_enero_el_texto_de_envio_tambien_nombra_el_vehiculo(monkeypatch):
-    monkeypatch.setattr(promo, "ahora", lambda: PRIMERO_DE_ENERO)
+    monkeypatch.setattr(promo, "ahora", lambda: DOS_DE_ENERO)
     _, textos = cotizar([{"producto": "fundas", "modelo": "Ranger"}])
     assert textos == [COTIZACION_FUNDAS_ENVIO.format(importe="$363.000", vehiculo=" para tu Ranger")]
 
@@ -334,7 +334,7 @@ def test_si_ademas_pregunta_algo_lo_contesta_el_modelo(diciembre):
 
 
 def test_sin_la_pregunta_de_la_promo_sigue_el_camino_de_siempre(monkeypatch):
-    monkeypatch.setattr(promo, "ahora", lambda: PRIMERO_DE_ENERO)
+    monkeypatch.setattr(promo, "ahora", lambda: DOS_DE_ENERO)
     a, modelo = _con_las_dos_cotizadas("envio", AIMessage(""))
     llamadas = len(modelo.entradas)
     r = a.responder("me gustan mas las completas")
