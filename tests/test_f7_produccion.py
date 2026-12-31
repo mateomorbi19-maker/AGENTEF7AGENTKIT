@@ -638,9 +638,23 @@ def test_los_textos_el_video_y_la_cotizacion_salen_en_el_orden_del_turno(media):
     assert len(canal.mandado()) == 6 and "$150.000" in canal.mandado()[-1][1]
 
 
+MENSAJE_CATALOGO = "Ingresa en este link para conocer nuestro catálogo 👇🏼\nhttps://wa.me/c/5491156013327"
+
+
+def test_si_pregunta_por_los_disenos_el_catalogo_llega_en_un_solo_mensaje_de_dos_renglones(media):
+    # 31/12 (Mateo), conversación 10: «Cuales son los diseñosv» recibió cinco fotos.
+    garantia = "Nuestros productos cuentan con 12 meses de garantía"
+    servicio, canal, _, _, _ = atencion([AIMessage(garantia)], media=media)
+    servicio.atender("27", "Hola! Cuales son los diseñosv")
+    assert canal.mandado()[1:] == [("texto", MENSAJE_CATALOGO)], "después del saludo, solo el catálogo"
+    # Si además pregunta otra cosa, el catálogo va primero.
+    servicio.atender("27", "que garantia tienen? y que colores hay?")
+    assert canal.mandado()[2:] == [("texto", MENSAJE_CATALOGO), ("texto", garantia)]
+
+
 def test_para_elegir_el_diseno_y_el_color_llega_el_catalogo_de_whatsapp_y_no_las_fotos(media):
     # 29/12 (Mateo): «en vez de enviar las fotos enviamos eso». Con envío y un vehículo que no figura
-    # en tipo tapizado ve solo las fundas a medida; si quiere elegir, le llegan el link y la pregunta.
+    # en tipo tapizado ve solo las fundas a medida; si quiere elegir, le llegan el catálogo y la pregunta.
     servicio, canal, _, _, _ = atencion(
         [llamada("buscar_precio", "pedido", PEDIDO_CLIO), AIMessage("")], media=media
     )
@@ -651,7 +665,7 @@ def test_para_elegir_el_diseno_y_el_color_llega_el_catalogo_de_whatsapp_y_no_las
     servicio.atender("27", "quiero elegir el diseño y color")
 
     assert canal.mandado()[antes:] == [
-        ("texto", "https://wa.me/c/5491156013327"),
+        ("texto", MENSAJE_CATALOGO),
         ("texto", "Hay alguna de estas opciones que te haya gustado?"),
     ]
 
@@ -1074,7 +1088,7 @@ def test_sin_las_fotos_y_videos_el_servidor_no_arranca(tmp_path):
 def test_un_archivo_cambiado_tampoco_sirve(media):
     # Los de la carpeta de mentira tienen el nombre correcto y otro contenido.
     problemas = piezas_con_problemas(media)
-    assert len(problemas) == 14 and "no es el archivo del catálogo" in problemas[0]
+    assert len(problemas) == 8 and "no es el archivo del catálogo" in problemas[0]
 
 
 def test_las_fotos_y_videos_del_proyecto_son_las_del_catalogo():
@@ -1228,16 +1242,17 @@ def test_si_whatsapp_no_confirma_la_entrega_igual_se_manda_lo_que_sigue(media):
 
 
 def test_si_no_confirma_una_vez_no_vuelve_a_esperar_en_ese_turno(media):
-    # Cinco fotos seguidas: si Chatwoot no informa entregas, no se pierde un rato por cada una.
+    # Varios videos seguidos: si Chatwoot no informa entregas, no se pierde un rato por cada uno.
     canal = CanalDeMentira()
     canal.estados_de_entrega = ["sent"] * 500
     servicio, _, _, _, _ = atencion(
-        [llamada("enviar_multimedia", "solicitudes", [{"producto": "fundas", "contenido": "disenos"}]),
+        [llamada("enviar_multimedia", "solicitudes", [{"producto": "alfombra", "contenido": "presentacion"},
+                                                      {"producto": "cubrevolante", "contenido": "presentacion"}]),
          AIMessage("")],
         canal=canal, media=media,
     )
 
-    servicio.atender("27", "me mandas fotos de los diseños?")
+    servicio.atender("27", "me mandas videos de las alfombras y el cubrevolante?")
 
     subidas = _donde(canal, lambda metodo, camino, _: metodo == "SUBIR")
     consultas = canal.consultas_de_entrega()

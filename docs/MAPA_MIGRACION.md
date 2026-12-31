@@ -159,6 +159,8 @@ Inventario: 20 comportamientos (4 parecidos, 16 no están). El contrato va en es
 
 ### 3.2 Fotos y videos: `enviar_multimedia`
 
+> **Desde el 31/12/2026 no se mandan fotos** (pedido de Mateo): los diseños y los colores se muestran con el catálogo de WhatsApp y quedan 8 videos. Lo que sigue describe cómo era en n8n. Ver «Catálogo de WhatsApp en lugar de las fotos» en `CLAUDE.md`.
+
 Inventario: 22 comportamientos (3 parecidos, 19 no están). El contrato va en esta tabla; el resto en MU1 a MU11.
 
 | Contrato | `enviar_multimedia` |

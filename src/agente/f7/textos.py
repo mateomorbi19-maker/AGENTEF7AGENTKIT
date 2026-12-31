@@ -43,11 +43,13 @@ PREGUNTA_DOS_OPCIONES = "Cual de las dos opciones se adapta mas a lo que estas b
 # Solo fundas a medida: el texto, su video y la pregunta.
 SOLO_FUNDAS = ("Este es el tipo de funda que podemos confeccionar para tu vehiculo",)
 PREGUNTA_SOLO_FUNDAS = "Quisieras elegir el diseño y color o simplemente saber su valor ?"
-# Si quiere elegir el diseño y el color: el catálogo de WhatsApp y esta pregunta. Mateo, 29/12, después
-# de ver el recorrido: el catálogo va en lugar de las fotos de los cinco diseños y la carta de colores
-# («en vez de enviar las fotos enviamos eso»). El link se toma del guion (línea «Catálogo:»); este es
-# el mismo, por si el guion no lo trae.
+# El catálogo de WhatsApp, en lugar de las fotos. Pedido de Mateo del 31/12/2026: «Siempre que pregunten
+# sobre diseños o pregunten sobre qué color puedo elegir o qué diseños tienen disponibles, catálogo, de
+# una». Es un solo mensaje de dos renglones, tal cual. Se toma del guion (línea «Catálogo:»); este es el
+# mismo, por si el guion no lo trae. Cuándo sale está en `catalogo.py`.
 CATALOGO_WHATSAPP = "https://wa.me/c/5491156013327"
+MENSAJE_CATALOGO = "Ingresa en este link para conocer nuestro catálogo 👇🏼\n" + CATALOGO_WHATSAPP
+# Después del catálogo, si contestaba «Quisieras elegir el diseño y color…» (29/12).
 PREGUNTA_DISENOS = "Hay alguna de estas opciones que te haya gustado?"
 
 _DE_QUE = r"(?: (?:el |al )?(?:agente|bot))?"

@@ -849,7 +849,8 @@ def test_el_guion_dice_cuando_pasar_el_catalogo():
     from agente.f7.prompt import RUTA_PROMPT
 
     guion = Path(RUTA_PROMPT).read_text(encoding="utf-8")
-    assert "pasalo cuando lo pidan" in guion
+    # 31/12 (Mateo): «Siempre que pregunten sobre diseños (…) catálogo, de una».
+    assert "Catálogo: siempre que pregunte por los diseños, los colores o los modelos" in guion
     assert "o duda entre las dos" not in guion
 
 
@@ -913,8 +914,9 @@ def test_al_cliente_no_se_le_dice_que_no_hay_fotos():
         "Fotos como tal no tenemos, pero podés ver más opciones en nuestro catálogo: https://wa.me/c/5491156013327")])
     a.responder("hola")
     r = a.responder("y fotos no tenes?")
+    # 31/12 (Mateo): el catálogo va siempre con su mensaje, no con las palabras del modelo.
     assert [g.texto for g in r.globos if g.tipo == "texto"] == [
-        "Podés ver más opciones en nuestro catálogo: https://wa.me/c/5491156013327"]
+        "Ingresa en este link para conocer nuestro catálogo 👇🏼\nhttps://wa.me/c/5491156013327"]
 
 
 def test_si_salio_el_video_no_se_dice_que_no_hay_fotos_ni_se_agrega_el_catalogo():
@@ -984,12 +986,9 @@ def test_antes_de_la_primera_cotizacion_de_fundas_se_muestran_las_opciones_con_s
     assert piezas(r) == ["MP01"] and _textos(r) == LAS_DOS_OPCIONES
 
 
-def test_si_ya_vio_fotos_de_fundas_las_opciones_igual_van_antes_de_cotizar():
-    a, _ = agente([
-        llamada("enviar_multimedia", "solicitudes", [{"producto": "fundas", "contenido": "colores"}]), AIMessage(""),
-        llamada("buscar_precio", "pedido", FUNDAS_CLIO, ident="t2"), AIMessage(""),
-    ])
-    assert piezas(a.responder("en que colores vienen las fundas a medida?")) == ["MP04"]
+def test_si_ya_recibio_el_catalogo_las_opciones_igual_van_antes_de_cotizar():
+    a, _ = agente([llamada("buscar_precio", "pedido", FUNDAS_CLIO), AIMessage("")])
+    assert tipos(a.responder("en que colores vienen las fundas a medida?")) == ["saludo", "texto"]
     r = a.responder("tengo un clio, lo coloco en el taller. cuanto sale?")
     assert tipos(r) == ["texto", "texto", "multimedia", "texto"] and piezas(r) == ["MP01"]
 
@@ -1693,15 +1692,15 @@ def test_sin_haber_ofrecido_las_dos_fundas_esas_palabras_no_eligen_nada(texto):
     assert r.detalle["tipo_tapizado_elegido"] is False and "TIPO TAPIZADO ELEGIDO" not in _sistema(modelo, 0)
 
 
-def test_la_segunda_despues_de_unas_fotos_de_disenos_no_es_tipo_tapizado():
-    disenos = [{"producto": "fundas", "contenido": "disenos"}]
+def test_la_segunda_despues_del_catalogo_contesta_la_pregunta_que_estaba_pendiente():
+    # Hasta el 31/12 salían las fotos de los diseños y «la segunda» podía ser una de ellas. El catálogo
+    # es un link: lo último que se le preguntó sigue siendo cuál de las dos fundas quiere.
     a, modelo = agente([llamada("enviar_multimedia", "solicitudes", COMPARATIVO), AIMessage(PREGUNTA_DE_COMPARACION),
-                        llamada("enviar_multimedia", "solicitudes", disenos, ident="t2"), AIMessage(""),
                         AIMessage("")])
     a.responder("que diferencia hay entre las fundas a medida y las tipo tapizado?")
-    a.responder("mostrame los diseños de las fundas a medida")
+    assert tipos(a.responder("mostrame los diseños de las fundas a medida")) == ["texto"]
     r = a.responder("la segunda")
-    assert r.detalle["tipo_tapizado_elegido"] is False
+    assert r.detalle["tipo_tapizado_elegido"] is True
 
 
 def test_las_alfombras_completas_no_son_tipo_tapizado():

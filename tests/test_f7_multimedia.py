@@ -31,16 +31,19 @@ from agente.f7.multimedia.seleccion import (  # noqa: E402
 )
 
 CATALOGO = cargar_catalogo()
+# El catálogo que usaba n8n, con las fotos de los diseños y la carta de colores. Mateo las sacó el
+# 31/12/2026; con este se sigue comprobando que la selección de piezas da igual que la de n8n.
+REFERENCIA = json.loads((RAIZ / "referencia-f7/logica/multimedia/catalogo.json").read_text(encoding="utf-8"))
 
 
 def pres(producto, **extra):
     return {"producto": producto, "contenido": "presentacion", **extra}
 
 
-def plan_de(solicitudes, modo="simular"):
+def plan_de(solicitudes, modo="simular", catalogo=REFERENCIA):
     entrada = {"solicitudes": solicitudes, "modo": modo, "account_id": 1,
                "conversation_id": 42, "solicitud_id": "cw:1:42:100:multimedia-v1"}
-    return planificar_seleccion(entrada, CATALOGO)
+    return planificar_seleccion(entrada, catalogo)
 
 
 def contexto(ultimo=10, **sesion):
@@ -68,22 +71,25 @@ def test_las_descripciones_parten_del_export_y_suman_las_decisiones_del_21_11():
     assert herramienta.ARGUMENTO == "solicitudes"
 
 
-def test_catalogo_igual_a_la_referencia_salvo_el_video_nuevo_de_fundas():
-    # 29/12 (Mateo): el video de fundas a medida es otro, y reemplaza al viejo en todos lados. Lo demás
-    # sigue igual al catálogo que usaba n8n.
-    referencia = json.loads((RAIZ / "referencia-f7/logica/multimedia/catalogo.json").read_text(encoding="utf-8"))
+def test_catalogo_igual_a_la_referencia_salvo_las_fotos_y_el_video_nuevo_de_fundas():
+    # 29/12 (Mateo): el video de fundas a medida es otro, y reemplaza al viejo en todos lados.
+    # 31/12 (Mateo): «Las fotos no van más». Lo demás sigue igual al catálogo que usaba n8n.
+    def lo_que_no_cambio(catalogo):
+        return {**catalogo, "version": None,
+                "assets": [a for a in catalogo["assets"] if a["id"] != "MP02" and a["formato"] != "foto"],
+                "rutas": [r for r in catalogo["rutas"] if r["contenido"] not in ("disenos", "colores")]}
 
-    def sin_mp02(catalogo):
-        return {**catalogo, "version": None, "assets": [a for a in catalogo["assets"] if a["id"] != "MP02"]}
-
-    assert sin_mp02(CATALOGO) == sin_mp02(referencia)
-    assert [a["id"] for a in CATALOGO["assets"]] == [a["id"] for a in referencia["assets"]]
+    assert lo_que_no_cambio(CATALOGO) == lo_que_no_cambio(REFERENCIA)
+    assert [a["id"] for a in CATALOGO["assets"]] == [
+        a["id"] for a in REFERENCIA["assets"] if a["formato"] == "video"]
+    assert not [r for r in CATALOGO["rutas"] if r["contenido"] in ("disenos", "colores")]
     nuevo = next(a for a in CATALOGO["assets"] if a["id"] == "MP02")
-    viejo = next(a for a in referencia["assets"] if a["id"] == "MP02")
+    viejo = next(a for a in REFERENCIA["assets"] if a["id"] == "MP02")
     assert {campo for campo in nuevo if nuevo[campo] != viejo.get(campo)} == {
         "version", "fuente", "nombre_archivo", "sha256", "bytes"}
-    assert referencia["version"] == "2026-11-04.1" and CATALOGO["version"] == "2026-12-29.1"
-    assert len(CATALOGO["assets"]) == 14 and len(CATALOGO["rutas"]) == 22
+    assert REFERENCIA["version"] == "2026-11-04.1" and CATALOGO["version"] == "2026-12-31.1"
+    assert (len(REFERENCIA["assets"]), len(REFERENCIA["rutas"])) == (14, 22)
+    assert (len(CATALOGO["assets"]), len(CATALOGO["rutas"])) == (8, 10)
 
 
 # ---------- Qué sale para cada pedido (MAPA §3.2) ----------
@@ -124,6 +130,9 @@ def test_que_sale_para_cada_pedido(solicitudes, piezas):
     assert plan["estado"] == "listo"
     assert [p["asset_id"] for p in plan["plan"]] == piezas
     assert [p["posicion"] for p in plan["plan"]] == list(range(1, len(piezas) + 1))
+    # Con el catálogo de hoy salen las mismas piezas, menos las fotos.
+    videos = [p for p in piezas if p in {a["id"] for a in CATALOGO["assets"]}]
+    assert [p["asset_id"] for p in plan_de(solicitudes, catalogo=CATALOGO)["plan"]] == videos
 
 
 @pytest.mark.parametrize("solicitudes, estado, piezas, faltantes", [
@@ -220,7 +229,7 @@ def test_enviar_manda_un_globo_por_pieza_y_devuelve_el_resumen():
         ("multimedia", "", "AL01"), ("multimedia", "", "N8N01"), ("multimedia", "", "CV01")]
     assert ctx.sesion.salientes[0].datos == {
         "asset_id": "AL01", "version": "2026-11-04.1", "formato": "video", "mime": "video/mp4",
-        "nombre_archivo": CATALOGO["assets"][9]["nombre_archivo"], "titulo": "Presentación de alfombra"}
+        "nombre_archivo": "AL01-presentacion-alfombra-whatsapp.mp4", "titulo": "Presentación de alfombra"}
     assert r == {
         "ok": True, "estado": "aceptado", "solicitud_id": "cw:1:42:10:multimedia-v1", "modo": "enviar",
         "entrega_confirmada": False,
@@ -299,8 +308,9 @@ def test_entrada_invalida_y_sin_material_no_mandan():
                  "errores": [{"campo": "solicitudes", "motivo": "comparacion_requiere_ambas_fundas"}],
                  "solicitudes": []}
     # Hasta el 21/11 acá se probaba pedir fotos de la presentación de fundas: ahora eso manda el video
-    # (decisión de Mateo). Sin material sigue siendo lo que no existe, como los colores de alfombras.
-    r = herramienta.ejecutar([{"producto": "alfombra", "contenido": "colores"}], ctx)
+    # (decisión de Mateo). Sin material sigue siendo lo que no existe, como una comparación en fotos.
+    r = herramienta.ejecutar([{"producto": p, "contenido": "comparacion", "formato": "foto"}
+                              for p in ("fundas", "tipo tapizado")], ctx)
     assert r["estado"] == "sin_material" and r["modo"] == "enviar" and r["ok"] is False
     assert ctx.sesion.salientes == [] and ctx.sesion.registros.get("multimedia", {}) == {}
 
@@ -323,7 +333,8 @@ def test_errores_del_llamador_salen_como_objeto():
 
 # ---------- Decisión de Mateo del 21/11: si piden fotos, va el video ----------
 # «Si pide fotos del producto se envía el video directamente, no se dice "No tengo fotos"».
-# Si ya tiene ese video (o no puede ver videos) y el producto tiene fotos de diseños, van esas.
+# 31/12 (Mateo): «Las fotos no van más». Si ya tiene ese video, no puede ver videos, o pide los diseños
+# o los colores, va el mensaje del catálogo de WhatsApp: lo manda el turno.
 
 
 def pedir(sesion, solicitudes, **banderas):
@@ -331,10 +342,12 @@ def pedir(sesion, solicitudes, **banderas):
     antes = len(sesion.salientes)
     ctx = ContextoTurno(sesion=sesion, ultimo_message_id=sesion.nuevo_message_id() + 100, **banderas)
     r = herramienta.ejecutar(solicitudes, ctx)
+    # Si en lugar de fotos va el catálogo, queda anotado para que el turno lo mande.
+    al_catalogo = [c for c in r.get("sustituciones") or [] if c["enviado"] == "catalogo"]
+    assert ctx.fotos_frenadas is bool(al_catalogo)
+    if al_catalogo:
+        assert "catálogo de WhatsApp" in r["indicacion"] and "No lo escribas" in r["indicacion"]
     return r, [g.datos["asset_id"] for g in sesion.salientes[antes:]]
-
-
-DISENOS = ["MP05", "MP06", "MP07", "N8N10", "MP08"]
 
 
 @pytest.mark.parametrize("solicitud, piezas", [
@@ -351,48 +364,42 @@ def test_piden_fotos_de_algo_que_solo_tiene_video_y_sale_el_video(solicitud, pie
     assert "no digas que" in r["indicacion"].lower()
 
 
-def test_si_ya_tiene_el_video_y_pide_fotos_van_las_fotos_de_disenos():
+@pytest.mark.parametrize("producto", ["fundas", "tipo tapizado", "alfombra", "cubrevolante"])
+def test_si_ya_tiene_el_video_y_pide_fotos_no_se_repite_y_va_el_catalogo(producto):
     sesion = SesionLocal(conversation_id=42)
-    pedir(sesion, [{"producto": "fundas", "contenido": "presentacion", "formato": "video"}])
-    r, salieron = pedir(sesion, [{"producto": "fundas", "contenido": "presentacion", "formato": "foto"}],
-                        pidio_fotos=True, pidio_multimedia=True)
-    assert salieron == DISENOS
-    assert r["sustituciones"][0]["enviado"] == "fotos de diseños"
-    # El modelo no siempre marca el formato, y las fotos que ya tiene no se repiten: sigue la carta.
-    r, salieron = pedir(sesion, [{"producto": "fundas", "contenido": "presentacion", "formato": "auto"}],
-                        pidio_fotos=True, pidio_multimedia=True)
-    assert salieron == ["MP04"] and r["sustituciones"][0]["enviado"] == "carta de colores"
-
-
-def test_si_ya_tiene_el_video_y_no_hay_fotos_no_se_repite_y_va_el_catalogo():
-    sesion = SesionLocal(conversation_id=42)
-    pedir(sesion, [{"producto": "alfombra", "contenido": "presentacion"}])
-    for formato in ("foto", "auto"):
-        r, salieron = pedir(sesion, [{"producto": "alfombra", "contenido": "presentacion", "formato": formato}],
+    pedir(sesion, [{"producto": producto, "contenido": "presentacion", "formato": "video"}])
+    for formato in ("foto", "auto"):  # el modelo no siempre marca el formato
+        r, salieron = pedir(sesion, [{"producto": producto, "contenido": "presentacion", "formato": formato}],
                             pidio_fotos=True, pidio_multimedia=True)
-        assert salieron == [], formato
-        assert "catálogo" in r["indicacion"] and "no digas que" in r["indicacion"].lower()
+        assert salieron == [] and r["estado"] == "sin_envio", formato
+        assert r["sustituciones"] == [{"solicitud_indice": 0, "pedido": "foto", "enviado": "catalogo"}]
 
 
-def test_si_no_puede_ver_videos_van_las_fotos_de_disenos_o_el_catalogo():
+@pytest.mark.parametrize("producto", ["tipo tapizado", "cubrevolante"])
+def test_si_no_puede_ver_videos_va_el_catalogo(producto):
     r, salieron = pedir(SesionLocal(conversation_id=42),
-                        [{"producto": "tipo tapizado", "contenido": "calidad", "formato": "foto"}],
+                        [{"producto": producto, "contenido": "calidad", "formato": "foto"}],
                         pidio_fotos=True, sin_video=True)
-    assert salieron == DISENOS
-    r, salieron = pedir(SesionLocal(conversation_id=42),
-                        [{"producto": "cubrevolante", "contenido": "presentacion", "formato": "foto"}],
-                        pidio_fotos=True, sin_video=True)
-    assert salieron == [] and "catálogo" in r["indicacion"]
+    assert salieron == [] and r["sustituciones"][0]["enviado"] == "catalogo"
 
 
-@pytest.mark.parametrize("solicitud, piezas", [
-    ({"producto": "fundas", "contenido": "disenos", "formato": "foto"}, DISENOS),
-    ({"producto": "tipo tapizado", "contenido": "colores", "formato": "foto"}, ["MP04"]),
-    ({"producto": "alfombra", "contenido": "presentacion", "formato": "video"}, ["AL01", "N8N01"]),
+@pytest.mark.parametrize("solicitud", [
+    {"producto": "fundas", "contenido": "disenos", "formato": "foto"},
+    {"producto": "fundas", "contenido": "disenos", "disenos": ["baston", "ultra"]},
+    {"producto": "tipo tapizado", "contenido": "colores"}, {"producto": "alfombra", "contenido": "colores"},
 ])
-def test_lo_que_ya_andaba_bien_no_cambia(solicitud, piezas):
-    r, salieron = pedir(SesionLocal(conversation_id=42), [solicitud], pidio_fotos=True)
-    assert salieron == piezas
+def test_los_disenos_y_los_colores_de_cualquier_producto_van_con_el_catalogo(solicitud):
+    r, salieron = pedir(SesionLocal(conversation_id=42), [solicitud])
+    assert salieron == [] and r["estado"] == "sin_envio"
+    assert r["sustituciones"] == [{"solicitud_indice": 0, "pedido": solicitud["contenido"], "enviado": "catalogo"}]
+    # Si además pidió un video, ese sale.
+    r, salieron = pedir(SesionLocal(conversation_id=42), [solicitud, pres("cubrevolante", formato="video")])
+    assert salieron == ["CV01"] and r["estado"] == "aceptado"
+
+
+def test_un_video_pedido_sale_sin_cambios():
+    r, salieron = pedir(SesionLocal(conversation_id=42), [pres("alfombra", formato="video")], pidio_fotos=True)
+    assert salieron == ["AL01", "N8N01"]
     assert "sustituciones" not in r and "indicacion" not in r
 
 
@@ -426,11 +433,9 @@ def test_el_material_que_existe_sale_del_catalogo():
         assert pieza["titulo"] in texto, pieza["id"]
     assert "- alfombra: presentacion = videos «Presentación de alfombra», «Colocación de alfombra»" in texto
     assert "- cubrevolante: presentacion = video «Presentación de cubrevolante»" in texto
-    assert "disenos = fotos «Diseño Bastón», «Diseño VIP», «Diseño Hexagonal», «Diseño Diamante», «Diseño Ultra»" in texto
     assert "comparacion" in texto and "«Comparación de fundas y tipo tapizado»" in texto
-    # De alfombras y cubrevolante no hay colores ni diseños: no figuran en sus renglones.
-    renglon = next(l for l in texto.splitlines() if l.startswith("- alfombra:"))
-    assert "colores" not in renglon and "disenos" not in renglon
+    # 31/12: ya no hay fotos, ni diseños ni colores para mandar.
+    assert "foto" not in texto and "colores" not in texto and "disenos" not in texto
 
 
 # ---------- Re-prueba de multimedia del 21/11: no repetir lo que el cliente ya tiene ----------
@@ -465,34 +470,9 @@ def test_si_nombra_fotos_y_video_y_ya_tiene_el_video_es_un_pedido_de_fotos():
     assert salieron == [] and "catálogo" in r["indicacion"]
 
 
-def test_las_fotos_que_ya_tiene_no_se_repiten_y_despues_va_el_catalogo():
-    sesion = SesionLocal(conversation_id=42)
-    foto = [{"producto": "tipo tapizado", "contenido": "presentacion", "formato": "foto"}]
-    assert pedir(sesion, foto, pidio_fotos=True, sin_video=True)[1] == DISENOS
-    assert pedir(sesion, foto, pidio_fotos=True, sin_video=True)[1] == ["MP04"]
-    r, salieron = pedir(sesion, foto, pidio_fotos=True, sin_video=True)
-    assert salieron == [] and "catálogo" in r["indicacion"]
-
-
 def test_el_video_pedido_antes_de_la_pregunta_de_retapizar_es_el_de_tipo_tapizado():
     r, salieron = pedir(SesionLocal(conversation_id=42),
                         [{"producto": "fundas", "contenido": "presentacion", "formato": "video"}],
                         producto_pendiente="tipo tapizado")
     assert salieron == ["TT01"]
     assert r["sustituciones"] == [{"solicitud_indice": 0, "pedido": "fundas", "enviado": "tipo tapizado"}]
-
-
-def test_el_material_avisa_que_disenos_y_colores_son_los_mismos_en_las_dos_fundas():
-    # Re-prueba del 21/11: ante «y de los diseños de las fundas?» preguntó de cuál de las dos.
-    import copy
-
-    from agente.f7.multimedia.descripcion import material_que_existe
-
-    aviso = "son las mismas fotos para fundas y tipo tapizado"
-    texto = material_que_existe(CATALOGO)
-    assert aviso in texto and "sin preguntar de cuál" in texto
-    # Sale del catálogo: si dejan de compartirlas, no lo dice.
-    otro = copy.deepcopy(CATALOGO)
-    otro["rutas"] = [r for r in otro["rutas"]
-                     if not (r["producto"] == "tipo tapizado" and r["contenido"] in ("disenos", "colores"))]
-    assert aviso not in material_que_existe(otro)

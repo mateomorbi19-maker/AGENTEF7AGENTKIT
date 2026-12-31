@@ -33,7 +33,7 @@ Investigado el 15/11/2026 sobre la documentación oficial de Easypanel. Al final
 | 8 | App → **Advanced → Deploy** | **Replicas = 1, obligatorio.** El kit guarda en memoria los mensajes que está juntando y los que ya contestó: con dos copias corriendo, contesta doble o mal. |
 | 9 | App → **Resources** | Dejale memoria al build: corre en el mismo servidor que n8n y Chatwoot. Un límite muy bajo corta la construcción. |
 | 10 | App → **Overview → Deploy** | Si falla al construir, el error está en **Deployments**. Si arranca y después se cae, el error está en **Logs**. |
-| 11 | Navegador | Abrí `https://agente-f7.teotec.org/salud`. Tiene que mostrar `"estado": "ok"`, `"modelo": "claude-sonnet-5"`, `"memoria": "postgres"`, `"agente": "f7"`, `"bandeja": "1"`, `"planilla": "ok"` y `"fotos_y_videos": 14`. Si dice `sqlite`, falta `MODO=produccion`. Si en vez de eso el servicio no arranca, mirá **Logs**: dice qué falta (por ejemplo `AGENTE=f7`, la base o una foto del catálogo). Si `planilla` dice `error`, el servidor no pudo leer la planilla de precios y el agente no va a poder cotizar. |
+| 11 | Navegador | Abrí `https://agente-f7.teotec.org/salud`. Tiene que mostrar `"estado": "ok"`, `"modelo": "claude-sonnet-5"`, `"memoria": "postgres"`, `"agente": "f7"`, `"bandeja": "1"`, `"planilla": "ok"` y `"fotos_y_videos": 8`. Si dice `sqlite`, falta `MODO=produccion`. Si en vez de eso el servicio no arranca, mirá **Logs**: dice qué falta (por ejemplo `AGENTE=f7`, la base o un video del catálogo). Si `planilla` dice `error`, el servidor no pudo leer la planilla de precios y el agente no va a poder cotizar. |
 | 12 | Overview → **Enable Auto Deploy** (opcional) | Cada vez que se sube un cambio a GitHub, se despliega solo. |
 
 ### Las variables (paso 6)

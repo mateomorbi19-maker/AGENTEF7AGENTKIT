@@ -284,18 +284,21 @@ def _todo_ya_mandado(plan: list[dict], sesion) -> bool:
 
 
 # Decisión de Mateo del 21/11 (campaña de multimedia): «Si pide fotos del producto se envía el
-# video directamente, no se dice "No tengo fotos"». De presentación y de calidad hay solo videos.
+# video directamente, no se dice "No tengo fotos"».
+# 31/12/2026 (Mateo): «Las fotos no van más». Quedan solo los videos.
 # - Pide fotos y todavía no tiene el video: sale el video.
-# - Ya lo tiene, o avisó que no puede ver videos: si el producto tiene fotos de diseños (fundas a
-#   medida y tipo tapizado) salen esas; si no, no sale nada y el agente pasa el link del catálogo.
+# - Ya lo tiene, o avisó que no puede ver videos: va el mensaje del catálogo de WhatsApp.
+# - Diseños o colores, de cualquier producto: el mensaje del catálogo.
+# El mensaje lo manda el turno (ver `ContextoTurno.fotos_frenadas`).
 INDICACION_VIDEO = ("El cliente pidió fotos y se le mandó el video del producto, que es el material que hay. "
                     "No lo anuncies, no digas que son fotos y no digas que no hay fotos.")
-INDICACION_DISENOS = ("El cliente pidió fotos y se le mandaron las fotos de diseños, que son las que hay de ese "
-                      "producto. No lo anuncies y no digas que no hay otras fotos.")
-INDICACION_CATALOGO = ("El cliente pidió fotos y de ese producto no hay otro material para mandarle. No digas que "
-                       "no hay fotos ni reenvíes el video: pasale el link del catálogo.")
-_CON_FOTOS_DE_DISENOS = ("fundas", "tipo tapizado")
+INDICACION_CATALOGO = (
+    "No se mandaron fotos: en su lugar va el mensaje del catálogo de WhatsApp, que ya sale solo en este turno. No "
+    "lo escribas ni lo anuncies, no prometas fotos, no digas que no hay fotos y no reintentes. Si el cliente "
+    "preguntó además otra cosa concreta, respondé solo eso."
+)
 _CONTENIDOS_CON_VIDEO = ("presentacion", "calidad")
+_CONTENIDOS_DEL_CATALOGO = ("disenos", "colores")
 
 
 def piezas_de_producto(producto: str) -> frozenset:
@@ -316,43 +319,16 @@ def _videos_de(solicitud: dict, catalogo: dict) -> list[str]:
     return [p["asset_id"] for p in plan.get("plan") or []] if plan.get("ok") is True else []
 
 
-def _fotos_que_faltan(producto, mandadas: set, catalogo: dict) -> dict | None:
-    """La solicitud de fotos de ese producto que el cliente todavía no tiene: diseños y después colores."""
-    if producto not in _CON_FOTOS_DE_DISENOS:
-        return None
-    for contenido in ("disenos", "colores"):
-        solicitud = {"producto": producto, "contenido": contenido, "formato": "foto"}
-        piezas = _videos_de(solicitud, catalogo)
-        if piezas and not all(p in mandadas for p in piezas):
-            return solicitud
-    return None
+def _regla_del_catalogo(solicitudes):
+    """Saca los pedidos de diseños y de colores: en su lugar va el catálogo de WhatsApp (Mateo, 31/12).
 
-
-# 29/12 (Mateo): «en vez de enviar las fotos enviamos eso» (el catálogo de WhatsApp). En el paso del
-# recorrido de fundas donde el cliente elige el diseño y el color, las fotos de los diseños y la carta
-# de colores no salen aunque el modelo las pida: el turno pasa el catálogo, con su pregunta. Fuera de
-# ese paso no cambia nada.
-INDICACION_CATALOGO_POR_FOTOS = (
-    "Las fotos de los diseños y la carta de colores no se mandaron: para elegir el diseño y el color va en su "
-    "lugar el catálogo de WhatsApp. El link del catálogo y la pregunta que sigue ya salen solos al final de este "
-    "turno: no los escribas, no avises ni prometas fotos, no digas que no hay fotos y no reintentes. Si el "
-    "cliente preguntó además otra cosa concreta, respondé solo eso."
-)
-_CONTENIDOS_DEL_CATALOGO = ("disenos", "colores")
-
-
-def _regla_del_catalogo(solicitudes, contexto: ContextoTurno):
-    """Saca las fotos de los diseños y la carta de colores cuando en su lugar va el catálogo.
-
-    Devuelve las solicitudes que quedan y lo que se sacó. Corre después de `_regla_de_fotos`, que es
-    la que cambia «fotos de las fundas» por las fotos de los diseños.
+    Devuelve las solicitudes que quedan y lo que se sacó.
     """
-    if not getattr(contexto, "catalogo_por_fotos", False) or not isinstance(solicitudes, list):
+    if not isinstance(solicitudes, list):
         return solicitudes, []
     quedan, sacadas = [], []
     for i, s in enumerate(solicitudes):
-        if (isinstance(s, dict) and s.get("producto") in _CON_FOTOS_DE_DISENOS
-                and s.get("contenido") in _CONTENIDOS_DEL_CATALOGO):
+        if isinstance(s, dict) and s.get("contenido") in _CONTENIDOS_DEL_CATALOGO:
             sacadas.append({"solicitud_indice": i, "pedido": s.get("contenido"), "enviado": "catalogo"})
         else:
             quedan.append(s)
@@ -370,11 +346,14 @@ def _reenvio_permitido(solicitudes, contexto: ContextoTurno) -> bool:
 
 
 def _regla_de_fotos(solicitudes, contexto: ContextoTurno, catalogo: dict):
-    """Aplica la decisión del 21/11. Devuelve las solicitudes, lo que se cambió y la indicación para el agente."""
+    """Si pide fotos va el video y, si ya lo tiene, el catálogo (decisiones de Mateo del 21/11 y del 31/12).
+
+    Devuelve las solicitudes, lo que se cambió y la indicación para el agente.
+    """
     if not isinstance(solicitudes, list):
         return solicitudes, [], None
     mandadas = {r.get("asset_id") for r in contexto.sesion.multimedia_registrada if r.get("aceptado")}
-    nuevas, cambios, indicaciones = [], [], []
+    nuevas, cambios, indicacion = [], [], None
     for i, s in enumerate(solicitudes):
         formato = s.get("formato") if isinstance(s, dict) else None
         if not (isinstance(s, dict) and s.get("contenido") in _CONTENIDOS_CON_VIDEO):
@@ -394,21 +373,14 @@ def _regla_de_fotos(solicitudes, contexto: ContextoTurno, catalogo: dict):
         if not pide_fotos or not videos:
             nuevas.append(s)
             continue
-        if not contexto.sin_video and not ya_los_tiene:
-            nuevas.append({**s, "formato": "auto"})
-            enviado, indicacion = "video", INDICACION_VIDEO
-        elif (fotos := _fotos_que_faltan(s.get("producto"), mandadas, catalogo)) is not None:
-            nuevas.append(fotos)
-            enviado = "fotos de diseños" if fotos["contenido"] == "disenos" else "carta de colores"
-            indicacion = INDICACION_DISENOS
-        else:
-            nuevas.append({**s, "formato": "foto"})  # no hay fotos: no sale nada
-            enviado, indicacion = "nada", INDICACION_CATALOGO
-        if formato == "foto" or enviado != "video":
-            cambios.append({"solicitud_indice": i, "pedido": "foto", "enviado": enviado})
-        if indicacion not in indicaciones:
-            indicaciones.append(indicacion)
-    return nuevas, cambios, " ".join(indicaciones) or None
+        if contexto.sin_video or ya_los_tiene:
+            cambios.append({"solicitud_indice": i, "pedido": "foto", "enviado": "catalogo"})
+            continue
+        nuevas.append({**s, "formato": "auto"})
+        indicacion = INDICACION_VIDEO
+        if formato == "foto":
+            cambios.append({"solicitud_indice": i, "pedido": "foto", "enviado": "video"})
+    return nuevas, cambios, indicacion
 
 
 INDICACION_FUNDAS_A_MEDIDA = (
@@ -459,7 +431,8 @@ def _regla_de_tipo_tapizado(solicitudes, contexto: ContextoTurno):
 
 
 def ejecutar(solicitudes, contexto: ContextoTurno, sufijo: str = SUFIJO_SOLICITUD) -> dict:
-    """enviar_multimedia con las decisiones del 21/11 (ver `_regla_de_comparacion` y `_regla_de_fotos`).
+    """enviar_multimedia con las decisiones de Mateo (ver `_regla_de_comparacion`, `_regla_de_fotos` y
+    `_regla_del_catalogo`).
 
     `sufijo` (29/12): el material que manda el recorrido de fundas (fundas.py) va como otro pedido
     del mismo turno, para que no choque con el que haya hecho el modelo.
@@ -477,15 +450,16 @@ def ejecutar(solicitudes, contexto: ContextoTurno, sufijo: str = SUFIJO_SOLICITU
     except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
         cambios, indicacion = [], None
     try:
-        solicitudes, por_catalogo = _regla_del_catalogo(solicitudes, contexto)
+        solicitudes, por_catalogo = _regla_del_catalogo(solicitudes)
     except Exception:  # noqa: BLE001 - la regla no puede romper la herramienta
         por_catalogo = []
-    if por_catalogo:
-        contexto.fotos_frenadas = True
-        indicacion = INDICACION_CATALOGO_POR_FOTOS  # en lugar de «se le mandaron las fotos de diseños»
     cambios = por_tipo_tapizado + sin_comparar + cambios + por_catalogo
-    indicacion = " ".join(i for i in (indicacion_fundas, indicacion) if i) or None
-    if por_catalogo and solicitudes == []:
+    va_el_catalogo = any(c.get("enviado") == "catalogo" for c in cambios)
+    if va_el_catalogo:
+        contexto.fotos_frenadas = True  # el turno manda el mensaje del catálogo
+    indicaciones = (indicacion_fundas, indicacion, INDICACION_CATALOGO if va_el_catalogo else None)
+    indicacion = " ".join(i for i in indicaciones if i) or None
+    if va_el_catalogo and solicitudes == []:
         return {"estado": "sin_envio", "sustituciones": cambios, "indicacion": indicacion}
     resultado = _ejecutar(solicitudes, contexto, sufijo)
     if isinstance(resultado, dict) and "error" not in resultado:

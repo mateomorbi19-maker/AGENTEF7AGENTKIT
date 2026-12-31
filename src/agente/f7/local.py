@@ -156,11 +156,9 @@ class ContextoTurno:
     pidio_material: bool = True
     # …y si en este turno se frenó un video así (lo anota la herramienta, lo lee el turno).
     video_frenado: bool = False
-    # 29/12 (Mateo): el cliente está contestando «Quisieras elegir el diseño y color o simplemente
-    # saber su valor ?». En ese paso va el catálogo de WhatsApp en lugar de las fotos de los diseños
-    # y la carta de colores: si el modelo las pide, no salen…
-    catalogo_por_fotos: bool = False
-    # …y queda anotado para que el turno pase el catálogo (lo anota la herramienta, lo lee el turno).
+    # 31/12 (Mateo): «Las fotos no van más». Si el modelo pide diseños, colores o fotos de un producto
+    # cuyo video el cliente ya tiene, no sale nada y queda anotado para que el turno mande el mensaje
+    # del catálogo (lo anota la herramienta, lo lee el turno).
     fotos_frenadas: bool = False
     # El cliente dijo que no quiere o no puede ver el material («no me lo mandes», «ya lo vi», «videos
     # no puedo ver»). El recorrido no le muestra las opciones con su video: se cotiza lo que pidió.

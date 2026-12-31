@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-29.1",
+  "version": "2026-12-31.1",
   "descripcion": "Selección operativa de medios F7; el envío no implica disponibilidad para un vehículo. Las láminas genéricas se comparten por rutas de configuración. Los archivos pendientes de carga permanecen deshabilitados.",
   "assets": [
     {
@@ -40,91 +40,6 @@
       "mime": "video/mp4",
       "sha256": "335654bd1e516f2b2c24c5d4e4d64b6ac8b6af1f04eb4386d12b2ceaf30210e8",
       "bytes": 5568640
-    },
-    {
-      "id": "MP04",
-      "version": "2026-11-04.1",
-      "habilitado": true,
-      "productos_visibles": [],
-      "formato": "foto",
-      "fuente": {
-        "tipo": "drive",
-        "id": "1MF_ng22PnTmIOQpAtRbR9kUU_vrH1Slx"
-      },
-      "orden": 40,
-      "titulo": "Carta de colores, costuras, vivos y logos",
-      "nombre_archivo": "MP04-carta-colores-messenger.jpg",
-      "mime": "image/jpeg",
-      "sha256": "a935e35846d516e23f33a8bdecad10b4061bcec16da6df633bdc4f6ed8bbaba7",
-      "bytes": 132865
-    },
-    {
-      "id": "MP05",
-      "version": "2026-11-04.1",
-      "habilitado": true,
-      "productos_visibles": [],
-      "formato": "foto",
-      "fuente": {
-        "tipo": "drive",
-        "id": "1CDHXTRggMot8x-J3eWrOMzhLZSRD5aN9"
-      },
-      "orden": 51,
-      "titulo": "Diseño Bastón",
-      "nombre_archivo": "MP05-modelo-baston-messenger.jpg",
-      "mime": "image/jpeg",
-      "sha256": "50eac2b9c85c7af0e842f571be0d3d61373d4cbab2d13a342037f1f88adf34e4",
-      "bytes": 117830
-    },
-    {
-      "id": "MP06",
-      "version": "2026-11-04.1",
-      "habilitado": true,
-      "productos_visibles": [],
-      "formato": "foto",
-      "fuente": {
-        "tipo": "drive",
-        "id": "1CjuOOD3f8D6MzOOAJV1uGtZAm3k2w4D9"
-      },
-      "orden": 52,
-      "titulo": "Diseño VIP",
-      "nombre_archivo": "MP06-modelo-vip-messenger.jpg",
-      "mime": "image/jpeg",
-      "sha256": "d0a243dada61bbce809314e4df2874599d852675a2dc770c043a2449da8976eb",
-      "bytes": 102547
-    },
-    {
-      "id": "MP07",
-      "version": "2026-11-04.1",
-      "habilitado": true,
-      "productos_visibles": [],
-      "formato": "foto",
-      "fuente": {
-        "tipo": "drive",
-        "id": "1YjiDuYahWokCcZxxbL0Yv75iwdAPyzst"
-      },
-      "orden": 53,
-      "titulo": "Diseño Hexagonal",
-      "nombre_archivo": "MP07-modelo-hexagonal-messenger.jpg",
-      "mime": "image/jpeg",
-      "sha256": "31edb8ff36b932866a9be7615690a08f5ebedcf8d8a094a5a61be7fd0760a199",
-      "bytes": 126264
-    },
-    {
-      "id": "MP08",
-      "version": "2026-11-04.1",
-      "habilitado": true,
-      "productos_visibles": [],
-      "formato": "foto",
-      "fuente": {
-        "tipo": "drive",
-        "id": "1YyXY0dynjiYEAjc4C5I9GxlNkNH50zLD"
-      },
-      "orden": 55,
-      "titulo": "Diseño Ultra",
-      "nombre_archivo": "MP08-modelo-ultra-messenger.jpg",
-      "mime": "image/jpeg",
-      "sha256": "7a9eab10353a4202e457c008ab6c40296d66db1b91ff042b16c58b7e8e0b1b16",
-      "bytes": 112605
     },
     {
       "id": "TT01",
@@ -182,23 +97,6 @@
       "mime": "video/mp4",
       "sha256": "c269ab7f7b9d8378747b5a13b1e28cbf49976caf027d0e392bd18ca7e45c9bfa",
       "bytes": 6276306
-    },
-    {
-      "id": "N8N10",
-      "version": "2026-11-04.1",
-      "habilitado": true,
-      "productos_visibles": [],
-      "formato": "foto",
-      "fuente": {
-        "tipo": "drive",
-        "id": "1JfFlXTxD7PZJUimiYk9Qq6-9Gwb255hH"
-      },
-      "orden": 54,
-      "titulo": "Diseño Diamante",
-      "nombre_archivo": "N8N10-modelo-diamante-configurado.jpg",
-      "mime": "image/jpeg",
-      "sha256": "ad480d549f1e0d997a3a1d9eaf3629f9473b5f4fe1eafb29b86f5b708758ff11",
-      "bytes": 99648
     },
     {
       "id": "N8N01",
@@ -340,89 +238,6 @@
       ]
     },
     {
-      "producto": "fundas",
-      "contenido": "colores",
-      "opciones": [
-        {
-          "id": "carta-colores",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP04"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "fundas",
-      "contenido": "disenos",
-      "diseno": "baston",
-      "opciones": [
-        {
-          "id": "baston",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP05"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "fundas",
-      "contenido": "disenos",
-      "diseno": "vip",
-      "opciones": [
-        {
-          "id": "vip",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP06"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "fundas",
-      "contenido": "disenos",
-      "diseno": "hexagonal",
-      "opciones": [
-        {
-          "id": "hexagonal",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP07"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "fundas",
-      "contenido": "disenos",
-      "diseno": "diamante",
-      "opciones": [
-        {
-          "id": "diamante",
-          "prioridad": 1,
-          "asset_ids": [
-            "N8N10"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "fundas",
-      "contenido": "disenos",
-      "diseno": "ultra",
-      "opciones": [
-        {
-          "id": "ultra",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP08"
-          ]
-        }
-      ]
-    },
-    {
       "producto": "tipo tapizado",
       "contenido": "comparacion",
       "opciones": [
@@ -431,89 +246,6 @@
           "prioridad": 1,
           "asset_ids": [
             "MP01"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "tipo tapizado",
-      "contenido": "colores",
-      "opciones": [
-        {
-          "id": "carta-colores",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP04"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "tipo tapizado",
-      "contenido": "disenos",
-      "diseno": "baston",
-      "opciones": [
-        {
-          "id": "baston",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP05"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "tipo tapizado",
-      "contenido": "disenos",
-      "diseno": "vip",
-      "opciones": [
-        {
-          "id": "vip",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP06"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "tipo tapizado",
-      "contenido": "disenos",
-      "diseno": "hexagonal",
-      "opciones": [
-        {
-          "id": "hexagonal",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP07"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "tipo tapizado",
-      "contenido": "disenos",
-      "diseno": "diamante",
-      "opciones": [
-        {
-          "id": "diamante",
-          "prioridad": 1,
-          "asset_ids": [
-            "N8N10"
-          ]
-        }
-      ]
-    },
-    {
-      "producto": "tipo tapizado",
-      "contenido": "disenos",
-      "diseno": "ultra",
-      "opciones": [
-        {
-          "id": "ultra",
-          "prioridad": 1,
-          "asset_ids": [
-            "MP08"
           ]
         }
       ]

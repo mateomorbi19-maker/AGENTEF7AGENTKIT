@@ -33,17 +33,17 @@ Pedido de Mateo del 21/11: conectar este agente a la línea de WhatsApp de F7 (c
 
 Con `AGENTE=f7`, `webhook_chatwoot.py` arma el servidor con `crear_app_f7`:
 
-- `src/agente/f7/servidor.py`: arma las piezas y revisa al arrancar la base, el guion, las 14 fotos y videos (por hash) y la planilla de precios. Si falta algo no arranca; la planilla solo avisa (registro y `/salud`).
+- `src/agente/f7/servidor.py`: arma las piezas y revisa al arrancar la base, el guion, los 8 videos (por hash) y la planilla de precios. Si falta algo no arranca; la planilla solo avisa (registro y `/salud`).
 - `src/agente/f7/canal.py` (`ChatwootF7`): atiende solo la bandeja `CHATWOOT_BANDEJA_ID` (sin poner: la 1); «borrar» pasa aunque esté «humano»; adjuntos sin pie de foto; pase a Candela (humano → abrir → asignar al usuario 3 → verificar).
 - `src/agente/f7/produccion.py` (`AtencionF7`): carga la conversación, corre **el mismo turno de la web de pruebas**, guarda y manda todo al final, en el orden del turno. Si el turno falla, no sale ni se guarda nada.
 - `src/agente/f7/estado.py`: por conversación, la memoria, la época, lo ya mandado y los registros de las herramientas (tabla `f7_conversaciones`), más una fila por turno con su detalle (`f7_turnos`). Postgres en el servidor, SQLite en local. Las etiquetas no se guardan: se leen de Chatwoot en cada turno.
 - `src/agente/f7/lector.py`: los audios entran como texto, sin agregados; fotos, videos y citas no se leen (igual que en n8n).
-- `recursos/f7-media/`: las 14 piezas del catálogo viajan dentro de la imagen. No se usa Drive.
+- `recursos/f7-media/`: los 8 videos del catálogo de piezas viajan dentro de la imagen (hasta el 31/12 había también 6 fotos). No se usa Drive.
 - Del kit se tocó lo mínimo: `web/webhook.py` (parámetro `f7`), `canales/buffer.py` (`descartar`), `webhook_chatwoot.py` y el Dockerfile.
 
 Decisiones que tomó Claude al construirlo, avisadas a Mateo (las puede cambiar):
 
-- Fotos y videos como copias dentro del agente, no desde Drive (D6 del mapa).
+- Los videos como copias dentro del agente, no desde Drive (D6 del mapa).
 - Base propia del proyecto en Easypanel; el agente arranca sin el historial de n8n (D4 y D5).
 - Si el turno falla o Chatwoot rechaza un envío, el cliente no ve el error y la charla pasa a Candela («humano» + asignada), sin confirmación. Para devolverla al agente: sacar la etiqueta o escribir «borrar».
 - Un audio que no se puede escuchar (sin `OPENAI_API_KEY` o con error) también pasa a Candela, sin contestar.
@@ -198,7 +198,7 @@ Pedido de Mateo: que el agente atienda también Messenger e Instagram. Entran po
 - **Messenger: conectado a Chatwoot el 23/12 por Mateo.** Bandeja **4** («F7 - Fundas a Medida», página de Facebook). Chatwoot usa una app de Meta de Mateo. Mateo confirmó el 24/12 que los mensajes enviados desde Chatwoot les llegan a los clientes.
 - **El agente (24/12):** `CHATWOOT_BANDEJA_ID` acepta varias bandejas separadas por coma. Para atender WhatsApp y Messenger va `1,4` (`bandejas_de` en `canal.py`). Sin poner sigue siendo la 1. El mismo guion, precios y pase a Candela. Se desplegó así el 24/12. **Desde el 30/12 la variable va en `1`** y Messenger se suma cuando un dueño manda «activar» (ver «activar» suma Messenger e Instagram).
 - **Convivencia con las personas:** lo que Melanie o Alan contestan directo desde Facebook entra a Chatwoot como mensaje saliente, pero el agente no lo ve ni lo tiene en su memoria. El 24/12 a las 14:30 se les puso «humano» a las 53 conversaciones de Messenger que ya existían (hasta la #80), para que el agente tome solo las nuevas. Para tomar una charla hay que ponerle «humano» en Chatwoot.
-- **Sin probar:** fotos y videos por Messenger, la confirmación de entrega en ese canal y el modelo real atendiendo ahí. Las pruebas son con Chatwoot de mentira (`tests/test_f7_produccion.py`).
+- **Sin probar:** videos por Messenger, la confirmación de entrega en ese canal y el modelo real atendiendo ahí. Las pruebas son con Chatwoot de mentira (`tests/test_f7_produccion.py`).
 - **Nombres «John Doe»:** Chatwoot los pone cuando Facebook no le deja leer el perfil. Falta que Meta apruebe «Business Asset User Profile Access» en la app. No frena al agente.
 - **Instagram: conectado a Chatwoot el 30/12.** Bandeja **5** («f7automotriz»). La conexión usa «Unified Login» con la misma app de Meta que Messenger («F7 APP», 1586411533247202; configuración 29995658823425294). Antes Chatwoot apuntaba a otra app y por eso la bandeja no se creaba.
   - Chatwoot necesita para esto tres claves de cifrado (`ACTIVE_RECORD_ENCRYPTION_*`), iguales en sus dos servicios de Easypanel. No hay que perderlas ni cambiarlas: las tiene Mateo.
@@ -206,15 +206,41 @@ Pedido de Mateo: que el agente atienda también Messenger e Instagram. Entran po
   - El agente la atiende desde que un dueño manda «activar» (ver «activar» suma Messenger e Instagram).
   - **Sin comprobar:** que entren mensajes de clientes que no tienen rol en la app. Meta avisa que para eso puede pedir la revisión de la app.
 
-## Costo del envío (24/12)
+## Costo del envío (24/12; «gratis» desde el 31/12)
 
-Pedido de Mateo (conversación 10): después de la cotización con envío, «Y el envio?» pasó a Candela sin respuesta. Esa pregunta es si el envío tiene algún cargo. **Regla de Mateo (es guion): en fundas a medida y tipo tapizado el envío está incluido dentro del precio; en los demás productos va a cargo del cliente.**
+Pedido de Mateo (conversación 10): después de la cotización con envío, «Y el envio?» pasó a Candela sin respuesta. Esa pregunta es si el envío tiene algún cargo. **Regla de Mateo (es guion): en fundas a medida y tipo tapizado el envío es gratis; en los demás productos va a cargo del cliente.**
 
-- Frases, armadas por Claude con las palabras de Mateo (las puede redactar de nuevo): «El envío está incluido dentro del precio» y «El envío va a cargo del cliente». Con productos de los dos grupos: «En las fundas a medida el envío está incluido dentro del precio» y «En los demás productos el envío va a cargo del cliente», cada una en su mensaje.
-- Guion: bloque de envíos. Antes mandaba a Candela toda pregunta por el costo del envío; medidas y compatibilidad siguen pasando. Copia anterior en `datos/guion-antes-del-costo-de-envio-2026-12-24.md`.
-- Código: `src/agente/f7/envio.py` y su llamada en `turno.py`. Contesta sin el modelo cuando el cliente ya eligió envío, ya tiene una cotización y el mensaje pregunta solo eso («y el envío?», «cuánto sale el envío?», «el envío es aparte?»). En los demás casos contesta el modelo con el guion.
+**Cambio de Mateo del 31/12:** antes decía «está incluido dentro del precio». No se dice más, de ninguna forma: si está incluido, quien lo retira o lo coloca por su cuenta puede pedir que se lo descuenten.
+
+- Frases, armadas por Claude con las palabras de Mateo (las puede redactar de nuevo): «El envío es gratis» y «El envío va a cargo del cliente». Con productos de los dos grupos: «En las fundas a medida el envío es gratis» y «En los demás productos el envío va a cargo del cliente», cada una en su mensaje.
+- Guion: bloque de envíos. Antes mandaba a Candela toda pregunta por el costo del envío; medidas y compatibilidad siguen pasando. Copias anteriores en `datos/guion-antes-del-costo-de-envio-2026-12-24.md` y `datos/guion-antes-del-envio-gratis-2026-12-31.md`.
+- Código: `src/agente/f7/envio.py` y su llamada en `turno.py`. Contesta sin el modelo cuando el cliente ya eligió envío, ya tiene una cotización y el mensaje pregunta solo eso («y el envío?», «cuánto sale el envío?», «el envío es aparte?»). En los demás casos contesta el modelo con el guion; si escribe que el envío está incluido, `envio_gratis_tal_cual` lo cambia por «es gratis».
 - Pruebas: `tests/test_f7_costo_de_envio.py`. Sin probar con el modelo real.
-- **Sin definir, avisado a Mateo:** «y el envío?» después de una cotización para el taller sigue por el modelo (el precio con envío es otro). «Cuánto tarda el envío?» sigue como estaba.
+- **Sin definir, avisado a Mateo:** «y el envío?» después de una cotización para el taller sigue por el modelo (el precio con envío es otro). «Cuánto tarda el envío?» sigue como estaba. La colocación en el taller sigue diciéndose «incluida» (guion: «Fundas con colocación en CABA la incluyen» y la segunda frase de objeciones): falta que diga si también pasa a «gratis».
+
+## Catálogo de WhatsApp en lugar de las fotos (31/12)
+
+Pedido de Mateo (conversación 10): Melanie escribió «Cuales son los diseñosv» y el agente le mandó las cinco fotos de los diseños. Desde el 29/12 el catálogo las reemplazaba solo en el paso que sigue a «Quisieras elegir el diseño y color…». **Regla de Mateo (es guion): «Las fotos no van más. Elimina las fotos de donde sea. Siempre que pregunten sobre diseños o pregunten sobre qué color puedo elegir o qué diseños tienen disponibles, catálogo, de una».** Va tal cual, en un solo mensaje de dos renglones:
+
+```
+Ingresa en este link para conocer nuestro catálogo 👇🏼
+https://wa.me/c/5491156013327
+```
+
+- **Si el mensaje pide solo eso,** lo contesta el código, sin el modelo. Después del catálogo, la pregunta que estaba pendiente (envío o taller, cuál de las dos fundas) sigue esperando la respuesta.
+- **Si además trae otra cosa** (el vehículo, el precio, una elección, otra pregunta), va primero el catálogo y después lo demás.
+- **En el paso de elegir el diseño y el color** sigue igual: el catálogo y «Hay alguna de estas opciones que te haya gustado?».
+- **Los videos no cambian.** Si piden fotos de un producto va su video (regla del 21/11) y, si ya lo tienen, el catálogo.
+- **Las seis fotos** (cinco diseños y la carta de colores) se borraron de `recursos/f7-media/`, del catálogo de piezas y de lo que lee el modelo. Quedan 8 videos. Siguen en el historial de git y en el proyecto de n8n.
+- Guion: líneas «Fotos/video pedidos», «Catálogo:» y «Cubrevolante:», y el paso 4. Copia anterior en `datos/guion-antes-del-catalogo-2026-12-31.md`. El mensaje se toma del guion: si se cambia ahí, el agente manda el nuevo.
+- Código: `src/agente/f7/catalogo.py` (reconoce el pedido y qué más trae el mensaje) y su uso en `turno.py`; `_regla_de_fotos` y `_regla_del_catalogo` en `multimedia/herramienta.py`; `mensaje_del_catalogo` y el aviso «CATÁLOGO» en `prompt.py`. Si el modelo pide fotos o escribe el link por su cuenta, sale este mismo mensaje.
+- Decisiones de Claude, avisadas a Mateo (las puede cambiar):
+  - «Modelos» cuenta como diseños («qué modelos tienen?»): así preguntan casi todos los clientes. Los modelos de autos no («para qué modelos hacen?»).
+  - Vale para cualquier producto, también alfombras y cubrevolantes.
+  - «Qué color me recomendás?» recibe el catálogo y además la respuesta.
+  - Si avisa que el link no se le abre, pasa a Candela: ya no hay fotos para mandarle.
+- Pruebas: `tests/test_f7_catalogo_31_12.py`. Leído contra los 875 mensajes guardados de clientes y de pruebas: 46 lo piden. **Sin probar con el modelo real ni por WhatsApp.**
+- En el `/salud`, `fotos_y_videos` pasa de 14 a 8: sirve para saber desde afuera si esta versión ya está desplegada.
 
 ## «apagar» y «activar» (24/12)
 
@@ -233,7 +259,7 @@ Pedido de Mateo: los dueños prueban el agente por WhatsApp, con Messenger apaga
 
 - `CHATWOOT_BANDEJA_ID=1` son las bandejas que se atienden siempre. Las de `F7_BANDEJAS_AL_ACTIVAR` (sin poner: `4,5`, Messenger e Instagram) se suman recién cuando un dueño manda «activar», y siguen sumadas aunque el servidor se reinicie. «apagar» corta todo; el «activar» siguiente vuelve a prender todas. No hay que tocar variables.
 - En la base (`f7_ajustes`) queda «apagado», «activo» (solo las de siempre) o «activo:4,5». Una bandeja que se agrega después espera su propio «activar».
-- **Instagram se sumó el mismo 30/12, a pedido de Mateo.** Lo que manda el agente entra en los límites de Instagram: el texto más largo de las charlas guardadas pesa 531 bytes (el tope es 1.000) y el video más pesado, 7 MB (el tope es 25). Probado solo con Chatwoot de mentira: faltan las fotos, los videos y el modelo real por Instagram. Si Instagram no informa la entrega de un video, lo que sigue espera unos 15 segundos.
+- **Instagram se sumó el mismo 30/12, a pedido de Mateo.** Lo que manda el agente entra en los límites de Instagram: el texto más largo de las charlas guardadas pesa 531 bytes (el tope es 1.000) y el video más pesado, 7 MB (el tope es 25). Probado solo con Chatwoot de mentira: faltan los videos y el modelo real por Instagram. Si Instagram no informa la entrega de un video, lo que sigue espera unos 15 segundos.
 - En el `/salud`, `bandeja` son las que se atienden en ese momento y `se_suman_al_activar`, las que esperan. Esa segunda no existía antes: sirve para saber desde afuera si esta versión ya está desplegada.
 - Código: `sumar` en `canal.py`, `_tomar` y `ejecutar_comando` en `produccion.py`, `bandejas_al_activar` en `servidor.py`. Pruebas en `tests/test_f7_apagar_activar.py`; también se probó con el servidor real y un Chatwoot de mentira, pasando de la versión anterior a esta sobre la misma base.
 - **Avisado a Mateo:** al sumarse Messenger, el agente también toma las charlas viejas que no tienen «humano» (unas 400 al 30/12) si el cliente vuelve a escribir, sin saber lo que ya hablaron con las personas.
@@ -263,19 +289,19 @@ El recorrido:
    - en el taller, las dos opciones, figure o no su vehículo en la hoja TIPO TAPIZADO;
    - con envío, las dos si figura; si no figura, solo las fundas a medida. Si para saberlo hace falta el año, se pregunta antes.
 5. **Las dos opciones:** «Tengo estas dos opciones para ofrecerte», «El diseño y color es a eleccion», el video comparativo y «Cual de las dos opciones se adapta mas a lo que estas buscando?». Después, la cotización de la que elija, **sin otro video**; si pide el precio de las dos, las dos. En el taller, si elige tipo tapizado y no hay medidas: «No contamos con las medidas de tu vehiculo, te invito a pasar por nuestro taller en CABA…», y el agente sigue atendiendo.
-6. **Solo fundas a medida:** «Este es el tipo de funda que podemos confeccionar para tu vehiculo», el video nuevo de fundas a medida y «Quisieras elegir el diseño y color o simplemente saber su valor ?» (va siempre, aunque ya haya pedido el precio). Si quiere el valor, la cotización. Si quiere elegir, el link del catálogo de WhatsApp (https://wa.me/c/5491156013327), solo en su mensaje, y «Hay alguna de estas opciones que te haya gustado?»; cuando elige, la cotización. **El catálogo va en lugar de las seis fotos (cinco diseños y la carta de colores): Mateo lo cambió el mismo 29/12, después de ver el recorrido («en vez de enviar las fotos enviamos eso»).**
+6. **Solo fundas a medida:** «Este es el tipo de funda que podemos confeccionar para tu vehiculo», el video nuevo de fundas a medida y «Quisieras elegir el diseño y color o simplemente saber su valor ?» (va siempre, aunque ya haya pedido el precio). Si quiere el valor, la cotización. Si quiere elegir, el mensaje del catálogo de WhatsApp (ver «Catálogo de WhatsApp en lugar de las fotos») y «Hay alguna de estas opciones que te haya gustado?»; cuando elige, la cotización. **El catálogo va en lugar de las seis fotos (cinco diseños y la carta de colores): Mateo lo cambió el mismo 29/12, después de ver el recorrido («en vez de enviar las fotos enviamos eso»).**
 7. **Cotización.** Para el taller, la de fundas a medida o tipo tapizado cierra con «Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo por transferencia?», **también desde el 1/1**. Con envío no se lo invita al taller: hasta el 31/12 sigue «Quisieras aprovechar el valor en transferencia o en 3 cuotas?» y desde el 1/1 termina sin pregunta. Alfombras, cubrevolantes y el resto siguen sin pregunta de cierre.
 
 No cambia: «retapizar» o «fundas tipo tapizado» de entrada siguen con la pregunta del paso 1 bis; preguntar la diferencia entre las dos fundas trae el video comparativo; los demás productos; y la respuesta a la pregunta de cierre (visitar: dirección, horario y link; encargar o elegir cómo pagar: Candela).
 
-**El video nuevo** («fundas a medida video.mp4», que pasó Mateo) reemplaza al viejo en todos lados: `recursos/f7-media/MP02-fundas-a-medida-2026-12.mp4`. Sigue siendo la pieza MP02, con versión `2026-12-29.1` (la del catálogo también). El viejo se sacó de la carpeta (queda en el historial de git). No tiene copia en Drive: en el catálogo su fuente es `local`. La web de pruebas ahora toma las fotos y videos de `recursos/f7-media` del proyecto.
+**El video nuevo** («fundas a medida video.mp4», que pasó Mateo) reemplaza al viejo en todos lados: `recursos/f7-media/MP02-fundas-a-medida-2026-12.mp4`. Sigue siendo la pieza MP02, con versión `2026-12-29.1`. El viejo se sacó de la carpeta (queda en el historial de git). No tiene copia en Drive: en el catálogo su fuente es `local`. La web de pruebas ahora toma las fotos y videos de `recursos/f7-media` del proyecto.
 
 Dónde está:
 
 - Guion: pasos 1 a 5 del recorrido. Copia anterior en `datos/guion-antes-del-recorrido-de-fundas-2026-12-29.md`.
 - `src/agente/f7/fundas.py`: el recorrido. `compuerta` corre dentro de `buscar_precio` y decide si antes de cotizar toca mostrar un paso; el turno lo muestra al final (`_mostrar_el_paso` en `turno.py`). Lo que contesta una pregunta del recorrido lo resuelve el código sin el modelo: insistir con el precio, elegir una de las dos, querer el valor o los diseños, elegir un diseño. Las frases están en `textos.py`.
 - El video de fundas que el modelo mande sin que el cliente lo pida no sale (`sin_material_no_pedido`); tampoco el aviso «te mando un video» (`anuncia_material` en `salida.py`).
-- El catálogo en lugar de las fotos: `_mostrar_los_disenos` en `turno.py` (contesta el código). El link se toma de la línea «Catálogo:» del guion (`catalogo_del_guion`; de respaldo, `CATALOGO_WHATSAPP` en `textos.py`). Si en ese paso contesta el modelo (el cliente quiere elegir y además pregunta otra cosa) y pide las fotos de los diseños o la carta de colores, no salen (`_regla_del_catalogo` en `multimedia/herramienta.py`, `ContextoTurno.catalogo_por_fotos`) y el turno pasa el link y la pregunta (`_pasar_el_catalogo`). Si en ese turno ya salió una cotización, va solo el link.
+- El catálogo y su pregunta: `_mostrar_los_disenos` en `turno.py` (contesta el código). Si en ese paso contesta el modelo (el cliente quiere elegir y además pregunta otra cosa), va su respuesta, el catálogo y la pregunta (`_pasar_el_catalogo`); si en ese turno ya salió una cotización, va sin la pregunta.
 - `prompt.py`: los avisos del turno según el punto del recorrido (`avisos_del_recorrido_de_fundas`). Las descripciones de `buscar_precio` y `enviar_multimedia` cuentan el recorrido.
 - `precios/motor.py`: la pregunta de cierre del taller (`cierra_con_la_del_taller`).
 - Pruebas: `tests/test_f7_recorrido_de_fundas.py`. Se actualizaron las pruebas viejas que esperaban la presentación o la cotización directa.
@@ -293,9 +319,8 @@ Decisiones que tomó Claude, avisadas a Mateo (las puede cambiar):
 - El video que el cliente ya tiene no se repite al mostrarle un paso. A quien dijo «el video ya lo vi, no me lo mandes» se le cotiza directo, sin las opciones.
 - Con dos vehículos, si uno no figura en tipo tapizado, van solo las fundas a medida. Si la hoja TIPO TAPIZADO no se puede leer, con envío van solo las fundas a medida.
 - Fuera de la promo, «cómo se abona en 2 partes» lo contesta el modelo (el texto fijo era de diciembre).
-- El link del catálogo va solo, sin ninguna frase que lo presente (Mateo no dio una).
 
-**Sin definir, avisado a Mateo el 29/12:** el catálogo reemplaza las fotos solo en ese paso del recorrido. Si un cliente pide ver los diseños o los colores en otro momento de la charla («qué colores tienen?», «mandame fotos de los diseños»), siguen saliendo las fotos, como hasta ahora (regla del 21/11 y línea «Catálogo: … no sustituye archivos pedidos disponibles» del guion). Falta que diga si ahí también va el catálogo.
+**Definido por Mateo el 31/12:** el catálogo va siempre que pregunten por los diseños o los colores, en cualquier momento de la charla, y las fotos no se mandan más.
 
 ## Prueba del recorrido como clientes (29/12)
 
@@ -312,7 +337,6 @@ Pedido de Mateo: una prueba de hasta USD 5 de todo lo retocado del guion, como c
   - **Tipo tapizado sin medidas, en el taller.** Después de la invitación, «y las otras cuanto salen?» cotizaba las dos y pasaba a Candela. Ahora son las fundas a medida (`eleccion_de_las_dos(texto, antes)` en `fundas.py`; el turno recuerda lo elegido en `recorrido["elegida"]`).
   - **«corsa clasic».** Mal escrito ofrecía «Polo Clasic o Corsa - Corsa Wagon?» y la charla daba vueltas; bien escrito ya iba al Corsa. La regla de «Fiesta Kinetic» (15/12) vale ahora también entre marcas distintas: si la palabra de más es la versión de una fila que empieza con un modelo que el cliente no nombró, el vehículo es el que sí nombró (`por_la_ultima_palabra` en `vehiculos.py`). Dos resguardos: la palabra tiene que ser una versión (otra fila de la misma marca empieza igual y no la trae: POLO CLASIC junto a POLO TRACK; «Grand vitara» o «Daily / eDaily» no) y lo que nombró tiene que ser un solo modelo. «Corolla Cross», «Partner Berlingo» y «gol y vitara» siguen con la lista. Comparado con el buscador anterior sobre las dos planillas reales, todas las hojas: 29.064 consultas, cambian 576, todas de «lista» a «el vehículo que nombró»; de los nombres de vehículo de las pruebas guardadas en `datos/`, solo «Corsa Clasic».
 - **Visto y sin tocar, esperan a Mateo:**
-  - Fotos fuera del paso del catálogo: «tenes fotos de los diseños?», «que colores hay?» y «no me abre el link, no tenes fotos?» siguen mandando las fotos y la carta de colores (el punto abierto del 29/12).
   - «me las mandan por correo?» no cuenta como elegir envío: contesta «Si, hacemos envios a Mendoza y a todo el pais» y espera (regla del 20/11).
   - «cual me recomendas?» y «cual es mejor?» después de las dos opciones los contesta el modelo con sus palabras; «que diferencia hay entre las dos?» con el video ya mandado solo repite la pregunta.
   - «como se abona?»: en diciembre contesta el modelo con sus palabras; en enero pasa a Candela sin respuesta.
@@ -412,7 +436,7 @@ Mateo pidió ver «un par de conversaciones» simuladas con el guion nuevo: 5 ch
   - **Corregido ese día:** la corrección del 20/11 dejaba pasar relleno del modelo junto a la cotización («No tengo nada más para agregar por ahora»). Ahora lo que el modelo escribe al lado de `buscar_precio` sale solo si el cliente preguntó otra cosa además del precio (`_pregunto_otra_cosa` en `src/agente/f7/salida.py`).
   - **Decisiones de Mateo del 21/11 (son guion):** (1) si piden fotos de un producto se manda el video directamente; nunca se dice «no tengo fotos» ni «te paso un video». (2) Si preguntan la diferencia entre las dos fundas va el video comparativo y después solo «Cual de las dos opciones se adapta mas a lo que estas buscando?».
   - **Corregido el 21/11 y re-probado** con los mismos 35 escenarios (99 mensajes): de 19 con errores a 0, quedan 2 «para mejorar». Informe: https://claude.ai/artifact/W7WzfEJyPLxNKionYvUjnM. Transcripciones en `datos/reprueba-multimedia-2026-11-21.json`.
-    - Fotos pedidas: lo resuelve `enviar_multimedia` (`_regla_de_fotos` en `src/agente/f7/multimedia/herramienta.py`). Manda el video; si ya lo tiene, las fotos de diseños y la carta de colores (fundas y tipo tapizado); si no queda nada, devuelve `indicacion` de pasar el catálogo. `sin_negar_fotos` (`src/agente/f7/salida.py`) borra del texto final cualquier «no tengo fotos».
+    - Fotos pedidas: lo resuelve `enviar_multimedia` (`_regla_de_fotos` en `src/agente/f7/multimedia/herramienta.py`). Manda el video; si ya lo tiene, va el mensaje del catálogo (desde el 31/12; antes iban las fotos de diseños y la carta de colores). `sin_negar_fotos` (`src/agente/f7/salida.py`) borra del texto final cualquier «no tengo fotos».
     - Antes de la primera cotización el código manda el material del producto (`_material_antes_de_cotizar` en `src/agente/f7/turno.py`): tipo tapizado, alfombras y cubrevolante. La presentación de fundas a medida con su video ya no va desde el 29/12 (ver «Recorrido de fundas»). No sale si el cliente ya lo vio o pidió que no se lo manden.
     - El aviso del paso 1 bis no salta si pregunta la diferencia entre las fundas, si ya dijo que van por encima o si ya vio el comparativo. El pedido de fotos o video que quedó pendiente por esa pregunta sale cuando la contesta, del producto pedido.
     - Reenvío: `pedido_de_material` (`src/agente/f7/prompt.py`) reconoce «me lo pasás de nuevo» o «no me cargó», y el prompt del turno le dice al modelo cuál fue el último material mandado (las filas de `multimedia_registrada` llevan `lote`). Nombrar un video sin pedirlo no lo reenvía (`reenvio_solo_marcado`).

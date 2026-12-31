@@ -13,9 +13,9 @@ El recorrido nuevo, con sus frases tal cual:
 5. Las dos opciones: dos textos, el video comparativo y «Cual de las dos opciones se adapta mas a
    lo que estas buscando?». Después, la cotización de la que elija, sin otro video.
 6. Solo fundas a medida: un texto, su video y «Quisieras elegir el diseño y color o simplemente
-   saber su valor ?». Si quiere elegir, el catálogo de WhatsApp y «Hay alguna de estas opciones
-   que te haya gustado?». (Mateo, 29/12, después de ver el recorrido: el catálogo va en lugar de
-   las fotos de los diseños y la carta de colores.)
+   saber su valor ?». Si quiere elegir, el mensaje del catálogo de WhatsApp y «Hay alguna de estas
+   opciones que te haya gustado?». (Desde el 31/12 el catálogo va siempre que pregunten por los
+   diseños o los colores: ver test_f7_catalogo_31_12.py.)
 7. La cotización de fundas para el taller cierra con «Quisieras visitarnos para conocer la calidad
    del trabajo que realizamos o preferís encargarlo por transferencia?», también fuera de la promo.
 
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -66,9 +67,9 @@ ANIO_PARA_LAS_FUNDAS = ["De qué año es tu vehículo? Pregunto para confirmar q
                         "las fundas"]
 PASE = "Aguardame un momento y ya te respondo"
 VIDEO_COMPARATIVO, VIDEO_DE_FUNDAS, VIDEO_TIPO_TAPIZADO = "MP01", "MP02", "TT01"
-# El catálogo de WhatsApp: va en lugar de las fotos de los cinco diseños y la carta de colores.
+# El catálogo de WhatsApp: el link y el mensaje con que va (Mateo, 31/12).
 CATALOGO = "https://wa.me/c/5491156013327"
-FOTOS_DE_DISENOS_Y_COLORES = {"MP05", "MP06", "MP07", "N8N10", "MP08", "MP04"}
+MENSAJE_CATALOGO = "Ingresa en este link para conocer nuestro catálogo 👇🏼\n" + CATALOGO
 
 # --- Una planilla inventada, con la forma de la oficial -------------------------------------------
 _ENC = ["Marca y Modelo de vehículo", "Juego completo (5 plazas)", "", "", "2 ASIENTOS INDIVIDUALES", ""]
@@ -293,8 +294,8 @@ def test_con_otro_producto_no_van_las_frases_de_insistencia():
 
 def test_preguntar_cuanto_sale_el_envio_no_es_insistir_con_el_precio():
     a, m, _ = hasta_la_pregunta_de_modalidad()
-    r = decir(a, m, "cuanto sale el envio?", AIMessage("El envío está incluido dentro del precio"))
-    assert textos(r) == ["El envío está incluido dentro del precio"]
+    r = decir(a, m, "cuanto sale el envio?", AIMessage("El envío es gratis"))
+    assert textos(r) == ["El envío es gratis"]
 
 
 # --- 4 y 5. Las dos opciones -----------------------------------------------------------------------
@@ -435,9 +436,8 @@ def test_si_quiere_elegir_recibe_el_catalogo_de_whatsapp_y_la_pregunta(quiere):
     # Mateo, 29/12: «en vez de enviar las fotos enviamos eso» (el catálogo). Lo demás sigue igual.
     a, m, _ = hasta_las_opciones(POLO, "con envio", "hola, fundas para polo")
     r = decir(a, m, quiere)
-    assert [(g.tipo, g.texto) for g in r.globos] == [("texto", CATALOGO), ("texto", ALGUNA_TE_GUSTO)]
-    assert not FOTOS_DE_DISENOS_Y_COLORES & set(piezas(r)) and cotizaciones(r) == []
-    assert a.memoria[-1] == ("ai", CATALOGO + "\n\n" + ALGUNA_TE_GUSTO)
+    assert [(g.tipo, g.texto) for g in r.globos] == [("texto", MENSAJE_CATALOGO), ("texto", ALGUNA_TE_GUSTO)]
+    assert a.memoria[-1] == ("ai", MENSAJE_CATALOGO + "\n\n" + ALGUNA_TE_GUSTO)
 
 
 def test_el_catalogo_que_se_pasa_es_el_que_dice_el_guion(tmp_path):
@@ -450,7 +450,7 @@ def test_el_catalogo_que_se_pasa_es_el_que_dice_el_guion(tmp_path):
     decir(a, m, "hola, fundas para polo")
     decir(a, m, "con envio", precio(POLO), AIMessage(""))
     r = decir(a, m, "elegir el diseño y color")
-    assert textos(r) == [otro, ALGUNA_TE_GUSTO]
+    assert textos(r) == [MENSAJE_CATALOGO.replace(CATALOGO, otro), ALGUNA_TE_GUSTO]
 
 
 # El modelo también puede querer mandar las fotos: cuando el cliente quiere elegir y además pregunta
@@ -471,8 +471,8 @@ def test_si_en_ese_paso_el_modelo_pide_las_fotos_tambien_va_el_catalogo(pide):
     r = decir(a, m, QUIERE_ELEGIR_Y_PREGUNTA, video(*pide), AIMessage("Entiendo"))
     assert piezas(r) == [] and cotizaciones(r) == []
     # Primero lo que contestó el modelo; el catálogo va solo en su mensaje y la pregunta cierra.
-    assert textos(r) == ["Entiendo", CATALOGO, ALGUNA_TE_GUSTO]
-    assert a.memoria[-1] == ("ai", "Entiendo\n\n" + CATALOGO + "\n\n" + ALGUNA_TE_GUSTO)
+    assert textos(r) == ["Entiendo", MENSAJE_CATALOGO, ALGUNA_TE_GUSTO]
+    assert a.memoria[-1] == ("ai", "Entiendo\n\n" + MENSAJE_CATALOGO + "\n\n" + ALGUNA_TE_GUSTO)
     # Queda anotado que ya se le pasó: cuando elige una opción va la cotización, sin el modelo.
     r = decir(a, m, "el baston en negro")
     (cotizacion,) = cotizaciones(r)
@@ -484,14 +484,14 @@ def test_el_modelo_se_entera_de_que_en_lugar_de_las_fotos_va_el_catalogo():
     r = decir(a, m, QUIERE_ELEGIR_Y_PREGUNTA, video(*FOTOS_DE_FUNDAS), AIMessage("Entiendo"))
     resultado = r.detalle["herramientas"][0]["resultado"]
     assert resultado["estado"] == "sin_envio"
-    assert "catálogo de WhatsApp" in resultado["indicacion"] and "no los escribas" in resultado["indicacion"]
+    assert "catálogo de WhatsApp" in resultado["indicacion"] and "No lo escribas" in resultado["indicacion"]
 
 
 def test_si_el_modelo_ya_escribio_el_catalogo_y_la_pregunta_no_salen_dos_veces():
     a, m, _ = hasta_las_opciones(POLO, "con envio", "hola, fundas para polo")
     r = decir(a, m, QUIERE_ELEGIR_Y_PREGUNTA, video(*FOTOS_DE_FUNDAS),
               AIMessage("Entiendo\n\nTe paso el catálogo: " + CATALOGO + "\n\n" + ALGUNA_TE_GUSTO))
-    assert textos(r) == ["Entiendo", CATALOGO, ALGUNA_TE_GUSTO] and piezas(r) == []
+    assert textos(r) == ["Entiendo", MENSAJE_CATALOGO, ALGUNA_TE_GUSTO] and piezas(r) == []
 
 
 def test_si_en_ese_paso_el_modelo_escribe_el_catalogo_sale_solo_y_con_su_pregunta():
@@ -499,7 +499,7 @@ def test_si_en_ese_paso_el_modelo_escribe_el_catalogo_sale_solo_y_con_su_pregunt
     # cuando lo pasa el código: solo en su mensaje, con la pregunta, y queda anotado.
     a, m, _ = hasta_las_opciones(POLO, "con envio", "hola, fundas para polo")
     r = decir(a, m, QUIERE_ELEGIR_Y_PREGUNTA, AIMessage("Entiendo\n\nTe dejo el catálogo: " + CATALOGO))
-    assert textos(r) == ["Entiendo", CATALOGO, ALGUNA_TE_GUSTO] and piezas(r) == []
+    assert textos(r) == ["Entiendo", MENSAJE_CATALOGO, ALGUNA_TE_GUSTO] and piezas(r) == []
     r = decir(a, m, "el baston en negro")
     (cotizacion,) = cotizaciones(r)
     assert "$363.000 para tu Polo" in cotizacion
@@ -509,7 +509,7 @@ def test_el_aviso_de_las_fotos_que_no_salieron_tampoco_sale():
     a, m, _ = hasta_las_opciones(POLO, "con envio", "hola, fundas para polo")
     r = decir(a, m, QUIERE_ELEGIR_Y_PREGUNTA, video(*FOTOS_DE_FUNDAS),
               AIMessage("Te mando las fotos de los diseños para que elijas."))
-    assert textos(r) == [CATALOGO, ALGUNA_TE_GUSTO] and piezas(r) == []
+    assert textos(r) == [MENSAJE_CATALOGO, ALGUNA_TE_GUSTO] and piezas(r) == []
 
 
 def test_si_en_ese_paso_el_modelo_tambien_cotiza_el_catalogo_va_sin_la_pregunta():
@@ -519,27 +519,24 @@ def test_si_en_ese_paso_el_modelo_tambien_cotiza_el_catalogo_va_sin_la_pregunta(
               precio(POLO), AIMessage("Entiendo"))
     (cotizacion,) = cotizaciones(r)
     assert "$363.000 para tu Polo" in cotizacion
-    assert piezas(r) == [] and textos(r) == ["Entiendo", CATALOGO]
+    assert piezas(r) == [] and textos(r) == ["Entiendo", MENSAJE_CATALOGO]
 
 
 def test_lo_demas_que_pida_el_modelo_en_ese_paso_sale_igual():
-    # Solo se cambian las fotos de los diseños y la carta de colores: el video de la alfombra sale.
+    # El catálogo reemplaza a los diseños y los colores: el video de la alfombra sale.
     a, m, _ = hasta_las_opciones(POLO, "con envio", "hola, fundas para polo")
     r = decir(a, m, "quiero ver los colores, y tenes un video de las alfombras?",
               video(*FOTOS_DE_FUNDAS, {"producto": "alfombra", "contenido": "presentacion", "formato": "video"}),
               AIMessage(""))
-    assert piezas(r) and not FOTOS_DE_DISENOS_Y_COLORES & set(piezas(r)), "sale el material de la alfombra"
-    assert textos(r) == [CATALOGO, ALGUNA_TE_GUSTO]
+    assert piezas(r) == ["AL01", "N8N01"]
+    assert textos(r) == [MENSAJE_CATALOGO, ALGUNA_TE_GUSTO]
 
 
-def test_fuera_de_ese_paso_las_fotos_de_los_disenos_salen_como_siempre():
-    # El catálogo reemplaza las fotos en el paso de elegir el diseño y el color. Si un cliente pide las
-    # fotos de los diseños en otro momento de la charla, salen como hasta ahora (regla del 21/11).
-    # Avisado a Mateo el 29/12: falta que diga si ahí también va el catálogo.
+def test_fuera_de_ese_paso_tambien_va_el_catalogo_y_ninguna_foto():
+    # 31/12 (Mateo): «Las fotos no van más». Hasta entonces, en otro momento de la charla salían.
     a, m = agente()
-    r = decir(a, m, "hola, me mostras fotos de los diseños y colores de las fundas?", video(*FOTOS_DE_FUNDAS),
-              AIMessage(""))
-    assert set(piezas(r)) == FOTOS_DE_DISENOS_Y_COLORES
+    r = decir(a, m, "hola, me mostras fotos de los diseños y colores de las fundas?")
+    assert piezas(r) == [] and textos(r) == [MENSAJE_CATALOGO]
 
 
 @pytest.mark.parametrize("elige", ["el baston en negro", "me gusto el hexagonal", "la segunda", "si, el vip",
@@ -765,8 +762,9 @@ AVISOS_DEL_RECORRIDO = ("RECORRIDO DE FUNDAS", "OPCIONES DE FUNDAS YA MOSTRADAS"
 
 
 def aviso(modelo, titulo):
-    """El aviso con ese título que recibió el modelo en su última llamada, o None."""
-    return next((linea for linea in _sistema(modelo, -1).splitlines() if linea.startswith(f"- {titulo}:")), None)
+    """El aviso con ese título que recibió el modelo en su última llamada, o None. Puede ocupar más de un
+    renglón: el mensaje del catálogo tiene dos."""
+    return next((a for a in re.split(r"\n(?=- )|\n\n", _sistema(modelo, -1)) if a.startswith(f"- {titulo}:")), None)
 
 
 def test_al_modelo_se_le_avisa_el_orden_del_recorrido_y_que_las_opciones_las_muestra_el_flujo():
@@ -794,8 +792,8 @@ def test_con_solo_las_fundas_a_medida_mostradas_el_modelo_sabe_que_sigue_y_que_n
     mostradas = aviso(m, "FUNDAS A MEDIDA YA MOSTRADAS")
     assert mostradas and f"«{DISENO_O_VALOR}»" in mostradas and f"«{ALGUNA_TE_GUSTO}»" in mostradas
     assert "no las ofrezcas" in mostradas
-    # Para elegir el diseño y el color va el catálogo, no las fotos.
-    assert CATALOGO in mostradas and "en lugar de las fotos" in mostradas
+    # Para elegir el diseño y el color va el catálogo, con su mensaje.
+    assert f"«{MENSAJE_CATALOGO}»" in mostradas
 
 
 def test_con_los_disenos_mostrados_el_modelo_sabe_que_cuando_elige_va_la_cotizacion():
@@ -804,7 +802,7 @@ def test_con_los_disenos_mostrados_el_modelo_sabe_que_cuando_elige_va_la_cotizac
     decir(a, m, "no me gusta ninguno", AIMessage("Entiendo"))
     mostrados = aviso(m, "DISEÑOS YA MOSTRADOS")
     assert mostrados and f"«{ALGUNA_TE_GUSTO}»" in mostrados and "buscar_precio con producto fundas" in mostrados
-    assert "se le pasó el catálogo de WhatsApp" in mostrados and "las fotos de los diseños" not in mostrados
+    assert "se le pasó el mensaje del catálogo de WhatsApp" in mostrados and "fotos" not in mostrados
 
 
 def test_despues_de_preguntarle_el_anio_el_modelo_sabe_que_las_opciones_las_muestra_el_flujo():
@@ -877,8 +875,8 @@ def test_el_guion_trae_las_frases_del_recorrido_tal_cual():
 def test_el_guion_dice_que_para_elegir_el_diseno_y_el_color_va_el_catalogo():
     recorrido = leer_bloques()["recorrido"]
     paso_4 = recorrido.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
-    assert "en lugar de las fotos de los diseños y la carta de colores va el link del catálogo" in paso_4
-    assert f"Catálogo: {CATALOGO}" in paso_4
+    assert "Si quiere elegir el diseño y color, va el mensaje del catálogo" in paso_4
+    assert f"«{MENSAJE_CATALOGO}»" in paso_4
 
 
 def test_el_guion_ya_no_pide_la_presentacion_ni_el_video_antes_de_envio_o_taller():
@@ -918,9 +916,8 @@ def test_enviar_multimedia_le_cuenta_al_modelo_que_el_video_de_fundas_lo_manda_e
 def test_enviar_multimedia_le_cuenta_al_modelo_que_para_elegir_el_diseno_va_el_catalogo():
     from agente.f7.multimedia.descripcion import DESCRIPCION_ENVIAR_MULTIMEDIA
 
-    assert ("«Quisieras elegir el diseño y color o simplemente saber su valor ?» que quiere elegir, no mandes "
-            "las fotos de los diseños ni la carta de colores: en su lugar va el link del catálogo"
-            ) in DESCRIPCION_ENVIAR_MULTIMEDIA
+    assert ("Si pregunta por los diseños, los colores o los modelos de las fundas, o quiere elegirlos, no uses "
+            "esta herramienta: va el mensaje del catálogo.") in DESCRIPCION_ENVIAR_MULTIMEDIA
 
 
 # --- El video nuevo de fundas a medida ------------------------------------------------------------
@@ -935,7 +932,7 @@ def test_el_video_de_fundas_a_medida_es_el_que_paso_mateo():
     assert pieza["nombre_archivo"] == VIDEO_NUEVO and pieza["bytes"] == 5568640
     assert pieza["sha256"] == "335654bd1e516f2b2c24c5d4e4d64b6ac8b6af1f04eb4386d12b2ceaf30210e8"
     # Otra versión que la del video viejo: son dos videos distintos.
-    assert pieza["version"] == "2026-12-29.1" == catalogo["version"]
+    assert pieza["version"] == "2026-12-29.1"
     # No tiene copia en Drive: viaja dentro del agente, en recursos/f7-media.
     assert pieza["fuente"] == {"tipo": "local", "id": "MP02-fundas-a-medida-2026-12"}
     carpeta = RAIZ / "recursos" / "f7-media"

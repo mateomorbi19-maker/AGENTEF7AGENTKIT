@@ -5,8 +5,9 @@ Fuente: el nodo «enviar_multimedia» de referencia-f7/n8n/agente-principal-unif
 referencia-f7/prompt/ENVIAR_MULTIMEDIA_F7.md y SOLICITUDES_MULTIMEDIA_F7.md.
 El guion es contrato: no tocar sin aprobación de Mateo.
 
-Desde el 21/11/2026 el modelo ve esa base con dos decisiones de Mateo encima (al final
-del archivo): si piden fotos va el video, y la lista del material que existe.
+Desde el 21/11/2026 el modelo ve esa base con las decisiones de Mateo encima (al final
+del archivo): si piden fotos va el video, y la lista del material que existe. Desde el
+31/12/2026 no hay fotos: los diseños y los colores se muestran con el catálogo de WhatsApp.
 """
 
 DESCRIPCION_BASE = "\n".join([
@@ -59,9 +60,37 @@ from .seleccion import CONTENIDOS, PRODUCTOS, cargar_catalogo, planificar_selecc
 
 _FORMATO_VIEJO = ("Respetá un formato expresamente solicitado. Si pidió solo fotos y no existen, no mandes un "
                   "video como reemplazo.")
-_FORMATO_NUEVO = ("Si pide un video, usá video. Si pide fotos de un producto, pedí igual su material: cuando no hay "
-                  "fotos el flujo manda el video, o las fotos de diseños si ya lo tiene. No avises el cambio, no "
-                  "digas que son fotos y nunca digas que no hay fotos. Si el resultado trae `indicacion`, seguila.")
+_FORMATO_NUEVO = ("Si pide un video, usá video. Si pide fotos de un producto, pedí igual su material: el flujo manda "
+                  "el video o, si ya lo tiene, el mensaje del catálogo de WhatsApp. No avises el cambio, no digas que "
+                  "son fotos y nunca digas que no hay fotos. Si el resultado trae `indicacion`, seguila.")
+# 31/12/2026 (Mateo): «Las fotos no van más». Los diseños y los colores ya no son material de esta
+# herramienta: va el mensaje del catálogo de WhatsApp. Lo que decía la base, y lo que ve el modelo.
+_SIN_FOTOS = (
+    ("Envía fotos y videos comerciales de F7", "Envía videos comerciales de F7"),
+    ("pida ver un producto, fotos, videos, diseños, colores, calidad o comparación, o cuando",
+     "pida ver un producto, fotos, videos, calidad o comparación, o cuando"),
+    ("No consulta precios, medidas, stock ni realiza derivación humana.",
+     "No la uses para mostrar diseños, colores ni modelos: para eso va el mensaje del catálogo de WhatsApp, que está "
+     "en el guion. No consulta precios, medidas, stock ni realiza derivación humana."),
+    ("`formato`, `disenos`, `reenvio_solicitado`.", "`formato`, `reenvio_solicitado`."),
+    ("- contenido: `presentacion`, `disenos`, `colores`, `calidad`, `comparacion`.",
+     "- contenido: `presentacion`, `calidad`, `comparacion`."),
+    ("- disenos opcional: solo para contenido `disenos`, array con `baston`, `vip`, `hexagonal`, `diamante`, `ultra`. "
+     "Omitilo para mostrar todos los diseños del producto. No pases nombres de colores como diseños.\n", ""),
+    ("«Todos» se resuelve por contexto: todos los diseños de fundas no son todos los productos. ",
+     "«Todos» se resuelve por contexto. "),
+    ('Dos diseños de fundas: [{"producto":"fundas","contenido":"disenos","disenos":["baston","ultra"],'
+     '"formato":"foto"}].\n', ""),
+    ('Todos sus diseños: [{"producto":"fundas","contenido":"disenos"}].\n', ""),
+    ('Carta de colores de fundas: [{"producto":"fundas","contenido":"colores"}].\n', ""),
+    ("Mostrar un video o una foto nunca confirma", "Mostrar un video nunca confirma"),
+)
+_SOLICITUDES_SIN_FOTOS = (
+    ("contenido (presentacion | disenos | colores | calidad | comparacion)",
+     "contenido (presentacion | calidad | comparacion)"),
+    ("disenos (baston | vip | hexagonal | diamante | ultra, solo con disenos), ", ""),
+    ("Para todos los diseños omití disenos; para dos diseños pasá exactamente esos dos. ", ""),
+)
 # Cambio de guion del 21/11 (Mateo, probando por WhatsApp): «fundas» sin más son fundas a medida.
 _FUNDAS_VIEJO = ("El enum `fundas` significa exclusivamente fundas a medida. Una mención genérica del cliente a "
                  "«fundas» no elige esa categoría: resolvé si quiere conocer ambas alternativas o una concreta, "
@@ -74,10 +103,9 @@ _FUNDAS_NUEVO = ("El enum `fundas` significa fundas a medida. Si el cliente dice
                  "el vehículo, cuando el cliente ya eligió envío o taller y llamás buscar_precio: no lo mandes "
                  "por tu cuenta para presentar el producto ni después de que eligió entre las dos fundas. "
                  "Mandá material de fundas solo si el cliente pide verlo. "
-                 # 29/12 (Mateo): para elegir el diseño y el color va el catálogo de WhatsApp, no las fotos.
-                 "Si el cliente contesta a «Quisieras elegir el diseño y color o simplemente saber su valor ?» "
-                 "que quiere elegir, no mandes las fotos de los diseños ni la carta de colores: en su lugar va el "
-                 "link del catálogo.")
+                 # 31/12 (Mateo): los diseños y los colores se muestran siempre con el catálogo de WhatsApp.
+                 "Si pregunta por los diseños, los colores o los modelos de las fundas, o quiere elegirlos, no uses "
+                 "esta herramienta: va el mensaje del catálogo.")
 _SOLICITUDES_VIEJO = "Conservá foto/video según lo pedido."
 _SOLICITUDES_NUEVO = "Si pide video, formato video."
 
@@ -99,9 +127,6 @@ def _renglon(piezas: list[dict]) -> str:
     return " y ".join(partes)
 
 
-_COMPARTIDO = {"disenos": "los diseños", "colores": "la carta de colores"}
-
-
 def material_que_existe(catalogo: dict) -> str:
     """La lista, para el modelo, de lo que sale con cada pedido. Se arma del catálogo."""
     lineas = ["MATERIAL QUE EXISTE (es todo lo que se puede mandar; lo que no figura acá no existe):"]
@@ -117,22 +142,21 @@ def material_que_existe(catalogo: dict) -> str:
                                      {"producto": "tipo tapizado", "contenido": "comparacion"}])
     if comparacion:
         lineas.append(f"- comparacion de fundas y tipo tapizado (las dos solicitudes juntas): {_renglon(comparacion)}.")
-    # Re-prueba del 21/11: ante «y de los diseños de las fundas?» preguntaba de cuál de las dos.
-    iguales = [nombre for contenido, nombre in _COMPARTIDO.items()
-               if (piezas := _piezas(catalogo, [{"producto": "fundas", "contenido": contenido}]))
-               and piezas == _piezas(catalogo, [{"producto": "tipo tapizado", "contenido": contenido}])]
-    if iguales:
-        lineas.append(" y ".join(iguales).capitalize() + " son las mismas fotos para fundas y tipo tapizado: si "
-                      "los piden, mandalos sin preguntar de cuál.")
     lineas.append("Si el cliente pregunta por algo que muestra una de estas piezas (por ejemplo, si se puede rebatir "
                   "el respaldo), mandala en vez de explicarlo o derivar. Los títulos son internos: no los copies en "
                   "el chat.")
     return "\n".join(lineas)
 
 
-assert _FORMATO_VIEJO in DESCRIPCION_BASE and _SOLICITUDES_VIEJO in SOLICITUDES_BASE
-assert _FUNDAS_VIEJO in DESCRIPCION_BASE
-DESCRIPCION_ENVIAR_MULTIMEDIA = (DESCRIPCION_BASE.replace(_FORMATO_VIEJO, _FORMATO_NUEVO)
-                                 .replace(_FUNDAS_VIEJO, _FUNDAS_NUEVO)
-                                 + "\n" + material_que_existe(cargar_catalogo()) + "\n")
-DESCRIPCION_SOLICITUDES = SOLICITUDES_BASE.replace(_SOLICITUDES_VIEJO, _SOLICITUDES_NUEVO)
+def _con_cambios(base: str, cambios) -> str:
+    for viejo, nuevo in cambios:
+        assert base.count(viejo) == 1, viejo
+        base = base.replace(viejo, nuevo)
+    return base
+
+
+DESCRIPCION_ENVIAR_MULTIMEDIA = (
+    _con_cambios(DESCRIPCION_BASE, ((_FORMATO_VIEJO, _FORMATO_NUEVO), (_FUNDAS_VIEJO, _FUNDAS_NUEVO), *_SIN_FOTOS))
+    + "\n" + material_que_existe(cargar_catalogo()) + "\n")
+DESCRIPCION_SOLICITUDES = _con_cambios(
+    SOLICITUDES_BASE, ((_SOLICITUDES_VIEJO, _SOLICITUDES_NUEVO), *_SOLICITUDES_SIN_FOTOS))

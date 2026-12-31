@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .precios import planilla, promo
 from .precios.motor import trabajo_sin_butacas
-from .textos import CATALOGO_WHATSAPP, PREGUNTA_DISENOS, PREGUNTA_DOS_OPCIONES, PREGUNTA_SOLO_FUNDAS
+from .textos import MENSAJE_CATALOGO, PREGUNTA_DISENOS, PREGUNTA_DOS_OPCIONES, PREGUNTA_SOLO_FUNDAS
 
 PROMPT_VERSION = "f7-brief-2026-11-05.v9.4-medios-pago-total"
 
@@ -196,7 +196,8 @@ _RX_PIDE_ENVIO = re.compile(
     r"|\bquiero\s+ver\b",
     _A,
 )
-_RX_CATALOGO = re.compile(r"Catálogo:\s*(https?://[^\s;]+)")
+# El mensaje del catálogo en el guion: una cita de dos renglones que termina con el link.
+_RX_CATALOGO = re.compile(r"«([^«»\n]*catálogo[^«»\n]*\n(https?://[^\s«»]+))»", re.I)
 _RX_PIDE_PRECIO = re.compile(r"\b(?:cuanto|precios?|valor|sale|salen|cuesta|cuestan|cotizacion|presupuesto)\b", _A)
 
 
@@ -411,13 +412,18 @@ def frases_de_ubicacion_y_horario(bloques: dict[str, str]) -> list[tuple[str, st
     return []
 
 
-def catalogo_del_guion(bloques: dict[str, str]) -> str | None:
-    """El link del catálogo, tal como está en el guion."""
+def mensaje_del_catalogo(bloques: dict[str, str]) -> str:
+    """El mensaje del catálogo, tal como está en el guion: la frase y, abajo, el link (Mateo, 31/12)."""
     for texto in bloques.values():
         m = _RX_CATALOGO.search(texto or "")
         if m:
             return m.group(1)
-    return None
+    return MENSAJE_CATALOGO
+
+
+def catalogo_del_guion(bloques: dict[str, str]) -> str:
+    """El link del catálogo, que es el segundo renglón de ese mensaje."""
+    return mensaje_del_catalogo(bloques).split("\n")[-1].strip()
 
 
 def frases_del_guion(bloques: dict[str, str]) -> list[str]:
@@ -606,7 +612,7 @@ def ultimo_material(registros: object, metadatos: dict) -> list[dict]:
 def _aviso_de_reenvio(registros: object, metadatos: dict) -> str:
     """El renglón del contexto para cuando el cliente pide que le manden algo otra vez."""
     aviso = ("- PEDIDO DE REENVÍO: el cliente dice que no pudo ver o abrir algo que ya recibió, o lo pide otra "
-             "vez. Lo que no carga o no se abre es una foto o un video, no un mensaje de texto. ")
+             "vez. Lo que no carga o no se abre es un video, no un mensaje de texto. ")
     ultimo = ultimo_material(registros, metadatos)
     if ultimo:
         titulos = ", ".join(f"«{p['titulo']}»" for p in ultimo)
@@ -615,7 +621,7 @@ def _aviso_de_reenvio(registros: object, metadatos: dict) -> str:
                   "Si no nombra otra cosa, reenviale eso en este turno con enviar_multimedia y "
                   "reenvio_solicitado true. ")
     else:
-        aviso += "Si fue una foto o un video, reenviáselo con enviar_multimedia y reenvio_solicitado true. "
+        aviso += "Si fue un video, reenviáselo con enviar_multimedia y reenvio_solicitado true. "
     return aviso + "No lo derives por esto ni le digas que busque más arriba."
 
 
@@ -704,6 +710,9 @@ AVISO_SOLO_FUNDAS_MOSTRADAS = "FUNDAS A MEDIDA YA MOSTRADAS"
 AVISO_DISENOS_MOSTRADOS = "DISEÑOS YA MOSTRADOS"
 AVISO_ANIO_PARA_LAS_FUNDAS = "AÑO PARA LAS FUNDAS"
 AVISO_INSISTE_CON_EL_PRECIO = "INSISTE CON EL PRECIO"
+# 31/12 (Mateo): el cliente pidió diseños, colores o modelos y además otra cosa. El mensaje del catálogo
+# lo manda el flujo, primero; el modelo contesta lo demás.
+AVISO_CATALOGO = "CATÁLOGO"
 _SIN_TAPIZADO_CON_ENVIO = (
     " Por la lista de precios, con envío no hay fundas tipo tapizado para su vehículo: no las ofrezcas por tu "
     "cuenta. Si las pide él, llamá buscar_precio con producto tipo tapizado y seguí su resultado."
@@ -730,17 +739,17 @@ ACCION_FINAL_FUNDAS_CON_MODALIDAD = (
 )
 
 
-def avisos_del_recorrido_de_fundas(entrada: dict, catalogo: str | None = None) -> list[str]:
+def avisos_del_recorrido_de_fundas(entrada: dict, mensaje: str | None = None) -> list[str]:
     """Los avisos del recorrido de fundas para este turno, sin el guion inicial.
 
     entrada: fundas_sin_mostrar (busca fundas y todavía no se le mostraron las opciones),
     paso_de_fundas (el último paso mostrado: dos, solo, disenos o anio), fundas_insiste (la frase
     que toca si pide el precio sin haber elegido envío o taller) y modalidad_confirmada.
-    catalogo: el link del catálogo de WhatsApp del guion. Va en lugar de las fotos de los diseños
-    y la carta de colores cuando el cliente quiere elegir (Mateo, 29/12).
+    mensaje: el del catálogo de WhatsApp, como está en el guion. Va cuando el cliente quiere elegir
+    el diseño y el color (Mateo, 29/12 y 31/12).
     """
     avisos = []
-    catalogo = catalogo or CATALOGO_WHATSAPP
+    mensaje = mensaje or MENSAJE_CATALOGO
     con_envio = entrada.get("modalidad_confirmada") == "envio"
     paso = entrada.get("paso_de_fundas")
     if entrada.get("fundas_sin_mostrar") is True:
@@ -765,14 +774,14 @@ def avisos_del_recorrido_de_fundas(entrada: dict, catalogo: str | None = None) -
         avisos.append(
             f"{AVISO_SOLO_FUNDAS_MOSTRADAS}: al cliente ya se le mostraron las fundas a medida con su video y la "
             f"pregunta «{PREGUNTA_SOLO_FUNDAS}». No mandes otro video. Si quiere saber el valor, llamá buscar_precio "
-            "con producto fundas. Si quiere elegir el diseño y el color, en lugar de las fotos de los diseños y la "
-            f"carta de colores va el catálogo de WhatsApp: escribí solo el link, {catalogo}, y en otro párrafo solo "
-            f"esta pregunta, tal cual: «{PREGUNTA_DISENOS}»" + (_SIN_TAPIZADO_CON_ENVIO if con_envio else "")
+            "con producto fundas. Si quiere elegir el diseño y el color va el catálogo de WhatsApp: escribí solo este "
+            f"mensaje, tal cual, «{mensaje}», y en otro párrafo solo esta pregunta, tal cual: «{PREGUNTA_DISENOS}»"
+            + (_SIN_TAPIZADO_CON_ENVIO if con_envio else "")
         )
     elif paso == "disenos":
         avisos.append(
-            f"{AVISO_DISENOS_MOSTRADOS}: al cliente ya se le pasó el catálogo de WhatsApp para elegir el diseño y el "
-            f"color de las fundas a medida ({catalogo}), con la pregunta «{PREGUNTA_DISENOS}». No lo repitas si no lo "
+            f"{AVISO_DISENOS_MOSTRADOS}: al cliente ya se le pasó el mensaje del catálogo de WhatsApp para elegir el "
+            f"diseño y el color de las fundas a medida, con la pregunta «{PREGUNTA_DISENOS}». No lo repitas si no lo "
             "pide. Si elige una opción o pide el valor, llamá buscar_precio con producto fundas: el diseño y el "
             "color no cambian el precio." + (_SIN_TAPIZADO_CON_ENVIO if con_envio else "")
         )
@@ -950,7 +959,15 @@ def ensamblar_prompt(entrada: dict, bloques: dict[str, str], fecha_actual: objec
         )
     # 29/12 (Mateo): el recorrido de fundas. En qué punto está el cliente y qué sigue.
     contexto += "".join(
-        "\n- " + aviso for aviso in avisos_del_recorrido_de_fundas(entrada, catalogo_del_guion(bloques)))
+        "\n- " + aviso for aviso in avisos_del_recorrido_de_fundas(entrada, mensaje_del_catalogo(bloques)))
+    # 31/12 (Mateo): el catálogo ya sale en este turno, delante de lo que conteste el modelo.
+    if entrada.get("va_el_catalogo") is True:
+        contexto += (
+            f"\n- {AVISO_CATALOGO}: el cliente preguntó por los diseños, los colores o los modelos y el mensaje del "
+            "catálogo ya sale solo, antes de tu respuesta: no lo escribas ni lo anuncies, no prometas fotos y no uses "
+            "enviar_multimedia por eso. Respondé lo demás que pide el mensaje y seguí el recorrido donde estaba. Si no "
+            "pide nada más y no falta ningún dato, respondé vacío."
+        )
     # Prueba como cliente real del 29/12: a «cuanto salen las fundas para onix?» el modelo volvía a preguntar
     # el vehículo, hacía las dos preguntas juntas o pasaba a Candela. La acción final decía «buscar_precio
     # AHORA» aunque faltara la modalidad: ahora dice qué pregunta toca.

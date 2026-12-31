@@ -13,8 +13,8 @@ Las frases, tal cual, están en `textos.py`. El recorrido:
 5. Las dos opciones: dos textos, el video comparativo y `PREGUNTA_DOS_OPCIONES`. Después, la
    cotización de la que elija (o de las dos, si pide el precio de las dos), sin otro video.
 6. Solo fundas a medida: un texto, su video y `PREGUNTA_SOLO_FUNDAS`. Si quiere el valor, la
-   cotización; si quiere elegir, el catálogo de WhatsApp y `PREGUNTA_DISENOS`, y cuando elige, la
-   cotización. (El catálogo va en lugar de las fotos de los diseños y la carta de colores.)
+   cotización; si quiere elegir, el mensaje del catálogo de WhatsApp y `PREGUNTA_DISENOS`, y
+   cuando elige, la cotización.
 
 Cómo se reparte el trabajo:
 - `compuerta` corre dentro de buscar_precio, antes de cotizar: decide si toca mostrar un paso.

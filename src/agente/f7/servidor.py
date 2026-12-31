@@ -17,7 +17,7 @@ Variables propias de F7 (además de las del kit):
                            de F7). Vacía: todas las de la cuenta.
     F7_BANDEJAS_AL_ACTIVAR las que se suman recién cuando un dueño manda «activar», separadas
                            por coma. Sin poner: la 4 y la 5 (Messenger e Instagram). Vacía: ninguna.
-    F7_MEDIA_DIR           la carpeta de fotos y videos. Sin poner: recursos/f7-media.
+    F7_MEDIA_DIR           la carpeta de los videos. Sin poner: recursos/f7-media.
     F7_DUENOS              los contactos de Chatwoot que pueden apagar y prender el agente
                            escribiendo «apagar» o «activar», separados por coma. Sin poner:
                            1, 2 y 3 (Mateo, Melanie y Alan por WhatsApp). Vacía: nadie.
