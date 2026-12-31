@@ -244,7 +244,8 @@ def test_sin_medidas_de_tipo_tapizado_pedir_el_precio_de_las_otras_cotiza_las_fu
     r = decir(a, m, "la segunda")
     assert textos(r) == [SIN_MEDIDAS]
     r = decir(a, m, pregunta)
-    assert len(cotizaciones(r)) == 1 and "tapizado" not in cotizaciones(r)[0].lower()
+    cotizacion, pregunta = cotizaciones(r)
+    assert "$363.000" in cotizacion and "tapizado" not in cotizacion.lower() and pregunta.startswith("Quisieras visitarnos")
     assert "humano" not in a.sesion.etiquetas
 
 

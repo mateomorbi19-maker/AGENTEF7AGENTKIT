@@ -139,8 +139,8 @@ def test_en_el_taller_si_su_anio_no_figura_en_tipo_tapizado_se_lo_invita_a_tomar
 @pytest.mark.parametrize("modelo, anio", [("ranger", 2018), ("tracker", 2026), ("hilux", 2015)])
 def test_en_el_taller_si_su_anio_figura_en_tipo_tapizado_se_lo_cotiza(modelo, anio):
     a, m, _ = hasta(fundas(modelo, anio=anio), "en el taller")
-    (cotizacion,) = cotizaciones(decir(a, m, "la segunda"))
-    assert "tipo tapizado" in cotizacion and "$539.242" in cotizacion
+    cotizacion, pregunta = cotizaciones(decir(a, m, "la segunda"))
+    assert "tipo tapizado" in cotizacion and "$539.242" in cotizacion and pregunta == PREGUNTA_TALLER
 
 
 def test_en_el_taller_si_dice_el_anio_recien_cuando_se_lo_preguntan_y_no_figura_tambien_se_lo_invita():
@@ -157,9 +157,11 @@ def test_en_el_taller_pide_el_precio_de_las_dos_y_su_anio_no_figura():
     # Va el precio de las que tienen medidas y la invitación por las otras.
     a, m, _ = hasta(fundas("ranger", anio=2012), "en el taller")
     r = decir(a, m, "cuanto sale cada una?")
-    (cotizacion,) = cotizaciones(r)
+    cotizacion, pregunta = cotizaciones(r)
     assert "$363.000" in cotizacion and "$539.242" not in cotizacion
     assert textos(r) == [SIN_MEDIDAS] and sigue_atendiendo(a)
+    # 31/12: la pregunta de cierre va en su mensaje, después de todo lo que se le contestó.
+    assert [g.texto for g in r.globos] == [cotizacion, SIN_MEDIDAS, pregunta] and pregunta == PREGUNTA_TALLER
 
 
 @pytest.mark.parametrize("modelo", ["partner", "range rover"])
@@ -175,8 +177,8 @@ def test_en_el_taller_sin_precio_del_juego_completo_o_con_un_nombre_parecido_a_o
 def test_despues_de_la_invitacion_las_otras_se_cotizan():
     a, m, _ = hasta(fundas("ranger", anio=2012), "en el taller")
     decir(a, m, "la segunda")
-    (cotizacion,) = cotizaciones(decir(a, m, "bueno, y la primera cuanto sale?"))
-    assert "$363.000" in cotizacion and cotizacion.endswith(PREGUNTA_TALLER)
+    cotizacion, pregunta = cotizaciones(decir(a, m, "bueno, y la primera cuanto sale?"))
+    assert "$363.000" in cotizacion and pregunta == PREGUNTA_TALLER
 
 
 # --- Envío y un modelo que figura solo desde cierto año: se pregunta el año --------------------------
@@ -211,8 +213,8 @@ def test_en_el_taller_no_se_pregunta_el_anio_si_no_cambia_nada():
     # Ahí las medidas se pueden tomar y el precio es el mismo: sigue la regla del 1/12.
     a, m, r = hasta(fundas("ranger"), "en el taller")
     assert vio_las_dos(r)
-    (cotizacion,) = cotizaciones(decir(a, m, "la segunda"))
-    assert "$539.242" in cotizacion
+    cotizacion, pregunta = cotizaciones(decir(a, m, "la segunda"))
+    assert "$539.242" in cotizacion and pregunta == PREGUNTA_TALLER
 
 
 def test_tipo_tapizado_pedido_por_su_nombre_con_envio_tambien_pregunta_el_anio():
@@ -261,8 +263,8 @@ def test_si_pasa_al_taller_antes_del_precio_ve_las_dos_opciones():
     a, m, r = hasta(fundas("clio"), "con envio")
     assert vio_solo_las_fundas(r)
     assert vio_las_dos(decir(a, m, "mejor voy al taller"))  # lo muestra el código, sin el modelo
-    (cotizacion,) = cotizaciones(decir(a, m, "la primera"))
-    assert "$363.000" in cotizacion and cotizacion.endswith(PREGUNTA_TALLER)
+    cotizacion, pregunta = cotizaciones(decir(a, m, "la primera"))
+    assert "$363.000" in cotizacion and pregunta == PREGUNTA_TALLER
 
 
 @pytest.mark.parametrize("dice", ["mejor voy al taller", "mejor las coloco ahi, cuanto salen?"])
@@ -297,8 +299,8 @@ def test_si_pasa_al_taller_con_el_precio_ya_dado_recibe_el_del_taller():
     a, m, _ = hasta(fundas("clio"), "con envio")
     decir(a, m, "el valor")
     r = decir(a, m, "y si voy al taller?", precio(fundas("clio"), modalidad="caba"), AIMessage(""))
-    (cotizacion,) = cotizaciones(r)
-    assert "$363.000" in cotizacion and cotizacion.endswith(PREGUNTA_TALLER) and piezas(r) == []
+    cotizacion, pregunta = cotizaciones(r)
+    assert "$363.000" in cotizacion and pregunta == PREGUNTA_TALLER and piezas(r) == []
 
 
 def test_si_no_puede_ir_al_taller_y_pide_que_se_las_manden_no_se_lo_vuelve_a_invitar():
@@ -320,8 +322,8 @@ def test_si_pasa_al_taller_despues_de_ver_las_dos_se_le_repite_la_pregunta(dice)
     assert vio_las_dos(r)
     r = decir(a, m, dice)  # lo contesta el código, sin el modelo
     assert textos(r) == [CUAL_DE_LAS_DOS] and piezas(r) == []
-    (cotizacion,) = cotizaciones(decir(a, m, "me gusta la segunda"))
-    assert "$539.242" in cotizacion and cotizacion.endswith(PREGUNTA_TALLER)
+    cotizacion, pregunta = cotizaciones(decir(a, m, "me gusta la segunda"))
+    assert "$539.242" in cotizacion and pregunta == PREGUNTA_TALLER
 
 
 @pytest.mark.parametrize("dice", ["mejor mandamelas", "uh no puedo ir, mandamelas", "mejor por envio", "no mejor envio"])

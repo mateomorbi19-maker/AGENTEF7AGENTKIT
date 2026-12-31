@@ -96,6 +96,9 @@ from .salida import (
 )
 from .textos import ACK_BORRAR, SALUDO_INICIAL, es_comando_borrar
 
+# Un link puede traer un signo de pregunta (el de la ubicación): no es una pregunta al cliente.
+_RX_LINK = re.compile(r"https?://\S+")
+
 # La ventana de la memoria de n8n: 30 interacciones (hasta 60 mensajes).
 INTERACCIONES_EN_MEMORIA = 30
 # Cuántos mensajes del cliente mira la modalidad («Leer Estado»).
@@ -348,8 +351,10 @@ class AgenteF7:
         def resultado(error: str | None = None) -> ResultadoTurno:
             if error:
                 detalle["error"] = error
-            elif detalle.get("catalogo_primero"):
-                self._poner_el_catalogo_primero(detalle["catalogo_primero"])
+            else:
+                self._la_pregunta_de_cierre_al_final()
+                if detalle.get("catalogo_primero"):
+                    self._poner_el_catalogo_primero(detalle["catalogo_primero"])
             return ResultadoTurno(
                 list(sesion.salientes), detalle, error, self.mensajes_en_memoria()
             )
@@ -1389,6 +1394,24 @@ class AgenteF7:
         nota = "\n\n" + previo[corte:] if corte >= 0 else ""
         self.memoria[-1] = ("ai", "\n\n".join([*dichas, *textos, pregunta]) + nota)
         return []
+
+    def _la_pregunta_de_cierre_al_final(self) -> None:
+        """«Primero la cotización y por último» su pregunta de cierre, que va en su mensaje (Mateo, 31/12).
+
+        Lo que además se le contestó en el turno (el plazo, la dirección, un video) queda entre las dos, y
+        con dos cotizaciones la pregunta sale una vez. Detrás de ella siguen, como antes, otra pregunta que
+        haga falta para completar el pedido (el año) y el aviso del pase a Candela.
+        """
+        salientes = self.sesion.salientes
+        lugares = [i for i, g in enumerate(salientes) if g.tipo == "cotizacion" and promo.es_la_pregunta(g.texto)]
+        if not lugares:
+            return
+        pregunta, donde = salientes[lugares[-1]], lugares[0]
+        resto = [g for i, g in enumerate(salientes) if i not in lugares]
+        while donde < len(resto) and (resto[donde].tipo in ("cotizacion", "multimedia") or (
+                resto[donde].tipo == "texto" and "?" not in _RX_LINK.sub("", resto[donde].texto))):
+            donde += 1
+        salientes[:] = [*resto[:donde], pregunta, *resto[donde:]]
 
     def _poner_el_catalogo_primero(self, mensaje: str) -> None:
         """El mensaje del catálogo, delante de lo demás que salió en el turno y también en la memoria (31/12).

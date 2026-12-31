@@ -1465,10 +1465,12 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
     pase a una persona. Si nada se cotizó, no hay mensaje.
 
     1/12: con `promo`, el juego completo de fundas a medida y de tipo tapizado sale con el texto
-    de diciembre, en un mensaje propio, y la cotización termina con la pregunta de su modalidad.
+    de diciembre, en un mensaje propio, y la cotización cierra con la pregunta de su modalidad.
 
-    29/12: la cotización de fundas a medida o de tipo tapizado para el taller termina siempre con
+    29/12: la cotización de fundas a medida o de tipo tapizado para el taller cierra siempre con
     la pregunta del taller (`cierra_con_la_del_taller`).
+
+    31/12 (Mateo): esa pregunta es el último mensaje, aparte. La cotización queda tal cual.
 
     8/12 (campaña del 6/12): el vehículo se nombra como lo nombró el cliente (`dichas` son las
     palabras de sus mensajes), en todos los mensajes, y «todo junto» dice el total de la compra.
@@ -1544,7 +1546,7 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
             juntos += para + distintos[0]
         total = TOTAL_DE_LA_COMPRA.format(productos=juntos, importe=dinero(totales[metodo]),
                                           medio=_MEDIO_DEL_TOTAL[metodo])
-        return ["\n\n".join([total, promo_dic.PREGUNTA_TALLER]) if cierra_con_la_del_taller(items, pedido) else total]
+        return [total, promo_dic.PREGUNTA_TALLER] if cierra_con_la_del_taller(items, pedido) else [total]
 
     # El mismo producto, con la misma cobertura, para varios vehículos, va junto: el primero con
     # su texto y los demás cortos. Con más de un juego cada uno conserva su oración (lleva el total
@@ -1628,12 +1630,12 @@ def mensajes(items: list[dict], totales, pedido: dict, promo: bool = False,
             globos[-1].append(texto)
         anterior = clase
     if any(clase == "diciembre" for clase, _ in piezas):
-        # 1/12: la pregunta de cierre de Mateo, una vez, al final del último mensaje.
-        globos[-1].append(promo_dic.PREGUNTA_TALLER if pedido["modalidad"] == "caba" else promo_dic.PREGUNTA_ENVIO)
+        # 1/12: la pregunta de cierre de Mateo, una vez, al final. 31/12: en su propio mensaje.
+        globos.append([promo_dic.PREGUNTA_TALLER if pedido["modalidad"] == "caba" else promo_dic.PREGUNTA_ENVIO])
     elif cierra_con_la_del_taller(items, pedido) and not any(clase == "cuotas" for clase, _ in piezas):
         # 29/12: para el taller, también fuera de la promo. La respuesta de las cuotas solas no la
         # repite: esa pregunta ya salió con la cotización y sigue sin contestar.
-        globos[-1].append(promo_dic.PREGUNTA_TALLER)
+        globos.append([promo_dic.PREGUNTA_TALLER])
     return ["\n\n".join(parrafos) for parrafos in globos]
 
 
@@ -1722,9 +1724,9 @@ def cotizar(entrada, sheets, consultado_en=None, ofrecidas=(), cabina_cliente=No
     globos = mensajes(items, totales, pedido, promo, dichas, solo_cuotas)
     return {**salida, "estado": estado, "items": items, "totales": totales, "aclaraciones": aclaraciones,
             # Desde el 16/11 ninguna cotización lleva pregunta final (pedido de Mateo). 1/12: salvo
-            # la de la promo de diciembre. 29/12: y la de fundas para el taller, siempre.
-            "pregunta_comercial_incluida": bool(globos) and globos[-1].endswith(
-                (promo_dic.PREGUNTA_TALLER, promo_dic.PREGUNTA_ENVIO)),
+            # la de la promo de diciembre. 29/12: y la de fundas para el taller, siempre. 31/12: esa
+            # pregunta es el último mensaje de la cotización.
+            "pregunta_comercial_incluida": bool(globos) and promo_dic.es_la_pregunta(globos[-1]),
             # 14/12: la cotización en cuotas va sola; la pregunta de la promo ya salió y sigue pendiente.
             "pregunta_de_la_promo_pendiente": bool(solo_cuotas and pedido["metodo_pago"] == "cuotas" and any(
                 texto_de_diciembre(item, pedido, promo) for item in items)),

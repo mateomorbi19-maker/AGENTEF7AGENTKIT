@@ -24,7 +24,8 @@ tercero sale del registro 'precios' de siempre.
 Pedido de Mateo del 24/11/2026 (conversación 14): la cotización puede tener más
 de un mensaje (`mensajes_cotizacion`, un vehículo por mensaje con el texto fijo
 de envío). Sale un globo «cotizacion» por cada uno y, si hay que reenviarla,
-vuelven a salir todos.
+vuelven a salir todos. Desde el 31/12 (Mateo) también va en su propio mensaje, el
+último, la pregunta con que cierra la cotización.
 """
 
 from __future__ import annotations

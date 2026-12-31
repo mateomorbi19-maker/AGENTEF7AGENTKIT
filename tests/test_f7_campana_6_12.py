@@ -225,8 +225,8 @@ def test_cada_cotizacion_nombra_su_vehiculo_aunque_valga_lo_mismo(diciembre):
     sesion = SesionLocal(conversation_id=7)
     _, ranger = cotizar([{"producto": "fundas", "modelo": "Ranger", "anio": 2015}], sesion=sesion)
     r, todas = cotizar([{"producto": "fundas", "modelo": "Hilux", "anio": 2020}], sesion=sesion)
-    assert ranger == [FUNDAS_ENVIO.format(v=" para tu Ranger 2015") + "\n\n" + PREGUNTA_ENVIO]
-    assert todas == ranger + [FUNDAS_ENVIO.format(v=" para tu Hilux 2020") + "\n\n" + PREGUNTA_ENVIO]
+    assert ranger == [FUNDAS_ENVIO.format(v=" para tu Ranger 2015"), PREGUNTA_ENVIO]
+    assert todas == ranger + [FUNDAS_ENVIO.format(v=" para tu Hilux 2020"), PREGUNTA_ENVIO]
     assert r["envio"]["estado"] == "aceptado"  # no quedó omitida por repetida
 
 
@@ -263,7 +263,7 @@ def test_el_modelo_cotiza_fundas_y_sale_tipo_tapizado_con_su_video(diciembre):
     assert r.detalle["fundas_tipo_tapizado"] is True
     assert piezas(r) == ["TT01"]  # el video de tipo tapizado, no el de fundas a medida
     assert [g.texto for g in r.globos if g.tipo == "cotizacion"] == [
-        TAPIZADO_TALLER.format(v=" para tu Cronos") + "\n\n" + PREGUNTA_TALLER]
+        TAPIZADO_TALLER.format(v=" para tu Cronos"), PREGUNTA_TALLER]
     assert not any("cada funda se realiza a medida" in g.texto.lower() for g in r.globos)
 
 

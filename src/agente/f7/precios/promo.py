@@ -5,7 +5,7 @@ hasta el 31 de diciembre. Hasta ese día inclusive, en hora de Argentina:
 
 - buscar_precio lee esa planilla en vez de la oficial (`planilla.planilla_vigente`);
 - el juego completo de fundas a medida y de tipo tapizado se cotiza con los textos de Mateo que
-  están abajo, tal cual, y termina con la pregunta de su modalidad (`motor.mensajes`);
+  están abajo, tal cual, y después va la pregunta de su modalidad (`motor.mensajes`);
 - el prompt del turno avisa la promo (`prompt.ensamblar_prompt`).
 
 Desde el 1/1/2027 a las 0 h vuelve todo solo: la planilla oficial y los textos de siempre.
@@ -75,18 +75,25 @@ TAPIZADO_ENVIO = (
 # «Sí, es con tarjeta de crédito»). Con el vehículo nombrado empieza «Para tu Argo podes abonar…».
 CUOTAS = "Podes abonar en 3 cuotas de {cuota} cada una con tarjeta de crédito los días miércoles, viernes y sábado"
 CUOTAS_PARA = "Para tu {vehiculo} podes abonar en 3 cuotas de {cuota} cada una con tarjeta de crédito los días miércoles, viernes y sábado"
-# La pregunta con que cierra la cotización, según la modalidad. Va al final del último mensaje.
+# La pregunta con que cierra la cotización, según la modalidad. Pedido de Mateo del 31/12 (Melanie,
+# conversación 10): va en un mensaje aparte, después de la cotización. Antes iba al final del mismo.
 PREGUNTA_TALLER = ("Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo "
                    "por transferencia?")
 PREGUNTA_ENVIO = "Quisieras aprovechar el valor en transferencia o en 3 cuotas?"
+
+
+def es_la_pregunta(texto) -> bool:
+    """¿Ese mensaje es la pregunta con que cierra una cotización?"""
+    return texto in (PREGUNTA_TALLER, PREGUNTA_ENVIO)
+
 
 # Lo que el prompt del turno le dice al modelo mientras rige la promo. El modelo no ve el texto de
 # la cotización (solo la nota interna), así que acá van las dos preguntas tal cual.
 AVISO_PROMPT = (
     "- PROMO DE DICIEMBRE (rige hasta el 31/12 inclusive): buscar_precio cotiza el juego completo de fundas a "
-    "medida y de tipo tapizado con el valor promocional, y ese mensaje ya termina con una pregunta: en el taller, "
-    f"«{PREGUNTA_TALLER}»; con envío, «{PREGUNTA_ENVIO}». No agregues otra pregunta ni repitas valores. En esta "
-    "promo las 3 cuotas de esos dos productos son los miércoles, viernes y sábado, con el valor por cuota de la "
+    "medida y de tipo tapizado con el valor promocional y después ya manda, en un mensaje aparte, una pregunta: "
+    f"en el taller, «{PREGUNTA_TALLER}»; con envío, «{PREGUNTA_ENVIO}». No agregues otra pregunta ni repitas valores. "
+    "En esta promo las 3 cuotas de esos dos productos son los miércoles, viernes y sábado, con el valor por cuota de la "
     "cotización, y no se menciona el 10% de descuento por transferencia ni un «valor de lista»: si preguntan por un "
     "descuento, o por qué un medio sale más caro que otro, no lo expliques: invocá derivar_humano/revision_especial. "
     "Las 3 cuotas son con tarjeta de crédito: si lo preguntan, decilo. Preguntar por las cuotas o por otro medio de "

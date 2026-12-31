@@ -632,10 +632,15 @@ def test_los_textos_el_video_y_la_cotizacion_salen_en_el_orden_del_turno(media):
         ("texto", "Cual de las dos opciones se adapta mas a lo que estas buscando?"),
     ]
 
-    # Elige la primera y sale la cotización, sin pasar por el modelo.
+    # Elige la primera y sale la cotización, sin pasar por el modelo. 31/12 (Mateo): son dos mensajes, la
+    # cotización y enseguida su pregunta.
     servicio.atender("27", "la primera")
 
-    assert len(canal.mandado()) == 6 and "$150.000" in canal.mandado()[-1][1]
+    assert canal.mandado()[5:] == [
+        ("texto", "El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia."),
+        ("texto", "Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo por "
+                  "transferencia?"),
+    ]
 
 
 MENSAJE_CATALOGO = "Ingresa en este link para conocer nuestro catálogo 👇🏼\nhttps://wa.me/c/5491156013327"

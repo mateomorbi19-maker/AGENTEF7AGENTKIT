@@ -186,9 +186,9 @@ def test_el_aviso_de_la_promo_dice_que_las_cuotas_son_con_tarjeta_y_que_pregunta
 def test_si_ya_tiene_la_cotizacion_y_pide_las_cuotas_va_la_cotizacion_en_cuotas(diciembre, modalidad):
     sesion = SesionLocal(conversation_id=7)
     _, primera = cotizar([{"producto": "fundas", "modelo": "Gol Trend"}], modalidad, sesion=sesion)
-    assert len(primera) == 1 and primera[0].endswith(PREGUNTA_TALLER if modalidad == "caba" else PREGUNTA_ENVIO)
+    assert len(primera) == 2 and primera[1] == (PREGUNTA_TALLER if modalidad == "caba" else PREGUNTA_ENVIO)
     r, todas = cotizar([{"producto": "fundas", "modelo": "Gol Trend"}], modalidad, metodo="cuotas", sesion=sesion)
-    assert r["estado"] == "cotizado" and todas[1:] == [
+    assert r["estado"] == "cotizado" and todas[2:] == [
         "Para tu Gol Trend podes abonar en 3 cuotas de $142.451 cada una con tarjeta de crédito los días "
         "miércoles, viernes y sábado"]
     # La pregunta de la promo sigue pendiente: si ahora elige, pasa a Candela.
@@ -198,7 +198,7 @@ def test_si_ya_tiene_la_cotizacion_y_pide_las_cuotas_va_la_cotizacion_en_cuotas(
 
 def test_la_primera_cotizacion_pedida_en_cuotas_sigue_saliendo_entera(diciembre):
     _, salio = cotizar([{"producto": "fundas", "modelo": "Gol Trend"}], "envio", metodo="cuotas")
-    assert len(salio) == 1 and salio[0].startswith("El juego completo de fundas") and salio[0].endswith(PREGUNTA_ENVIO)
+    assert len(salio) == 2 and salio[0].startswith("El juego completo de fundas") and salio[1] == PREGUNTA_ENVIO
 
 
 def test_en_el_turno_la_pregunta_por_las_cuotas_la_contesta_el_modelo_con_la_cotizacion_en_cuotas(diciembre):

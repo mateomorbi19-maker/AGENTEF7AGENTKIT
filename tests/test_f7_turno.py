@@ -21,6 +21,10 @@ from agente.f7.salida import MARCA_MEMORIA  # noqa: E402
 from agente.f7.textos import ACK_BORRAR, SALUDO_INICIAL  # noqa: E402
 from agente.f7.turno import AgenteF7  # noqa: E402
 
+# Con qué cierra la cotización de fundas para el taller (29/12), en un mensaje aparte (31/12).
+PREGUNTA_TALLER = ("Quisieras visitarnos para conocer la calidad del trabajo que realizamos o preferís encargarlo "
+                   "por transferencia?")
+
 # Importes inventados, con la forma de la hoja oficial.
 PLANILLA = [
     {"title": "Fundas a medida", "sheetId": 877828453, "values": [
@@ -174,9 +178,10 @@ def test_cotizacion_manda_el_globo_descarta_el_texto_libre_y_anota_la_memoria():
     r = a.responder("pasame el precio de las fundas a medida para el clio")
 
     assert r.error is None, r.error
-    assert tipos(r) == ["cotizacion"]
-    cotizacion = r.globos[-1].texto
-    assert "Clio" in cotizacion and "$150.000" in cotizacion
+    # 31/12 (Mateo): la cotización y, en otro mensaje, su pregunta.
+    assert tipos(r) == ["cotizacion", "cotizacion"]
+    cotizacion, pregunta = (g.texto for g in r.globos)
+    assert "Clio" in cotizacion and "$150.000" in cotizacion and pregunta == PREGUNTA_TALLER
     assert "999.999" not in " ".join(g.texto for g in r.globos)
 
     # La herramienta le devolvió al modelo el JSON del subflujo.
@@ -568,8 +573,8 @@ def _con_cotizacion_ya_enviada(respuesta_del_segundo_turno):
     primero = a.responder("hola, precio de fundas para clio\nen el taller")
     assert tipos(primero)[-1] == "texto" and piezas(primero) == ["MP01"]
     elegida = a.responder("la primera")
-    assert tipos(elegida) == ["cotizacion"]
-    return a, elegida.globos[-1].texto
+    assert [g.texto for g in elegida.globos][1:] == [PREGUNTA_TALLER]
+    return a, [(g.tipo, g.texto) for g in elegida.globos]
 
 
 def test_si_el_cliente_pide_de_nuevo_el_precio_la_cotizacion_se_vuelve_a_mandar():
@@ -578,7 +583,7 @@ def test_si_el_cliente_pide_de_nuevo_el_precio_la_cotizacion_se_vuelve_a_mandar(
     r = a.responder("me repetis el precio?")
 
     assert r.error is None, r.error
-    assert [(g.tipo, g.texto) for g in r.globos] == [("cotizacion", cotizacion)]
+    assert [(g.tipo, g.texto) for g in r.globos] == cotizacion  # con su pregunta
     assert r.detalle["cotizacion_reenviada"] is True
 
 
@@ -999,13 +1004,13 @@ def test_si_ya_se_le_mostraron_las_opciones_la_cotizacion_de_fundas_sale_sola():
     assert piezas(a.responder("hola, fundas para un clio")) == []
     assert piezas(a.responder("lo coloco en el taller")) == ["MP01"]
     r = a.responder("cuanto salen las fundas a medida para el clio?")
-    assert tipos(r) == ["cotizacion"]
+    assert tipos(r) == ["cotizacion", "cotizacion"] and r.globos[-1].texto == PREGUNTA_TALLER
 
 
 def test_si_no_quiere_que_le_manden_material_la_cotizacion_de_fundas_sale_sola():
     a, _ = agente([llamada("buscar_precio", "pedido", FUNDAS_CLIO), AIMessage("")])
     r = a.responder("hola, el video de las fundas ya lo vi, no me lo mandes. precio para un clio, en el taller")
-    assert tipos(r) == ["saludo", "cotizacion"]
+    assert tipos(r) == ["saludo", "cotizacion", "cotizacion"] and r.globos[-1].texto == PREGUNTA_TALLER
 
 
 # ---------- Prueba de «romper el flujo» del 21/11 ----------
@@ -1194,9 +1199,8 @@ def test_si_el_modelo_compara_precios_y_el_cliente_solo_dijo_fundas_cotiza_solo_
     r = a.responder("la primera")  # elige las fundas a medida: se cotizan solo esas
 
     assert r.error is None, r.error
-    cotizacion = [g.texto for g in r.globos if g.tipo == "cotizacion"]
-    assert len(cotizacion) == 1 and "$150.000" in cotizacion[0]
-    assert "tapizado" not in cotizacion[0].lower()
+    cotizacion, pregunta = (g.texto for g in r.globos if g.tipo == "cotizacion")
+    assert "$150.000" in cotizacion and "tapizado" not in cotizacion.lower() and pregunta == PREGUNTA_TALLER
     assert r.detalle["herramientas"][0]["resultado"]["estado"] == "cotizado"
 
 

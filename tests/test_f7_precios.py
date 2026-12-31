@@ -35,8 +35,13 @@ PREGUNTA_TALLER = ("Quisieras visitarnos para conocer la calidad del trabajo que
 
 
 def en_el_taller(texto):
-    """La cotización de fundas para el taller: termina con la pregunta del taller."""
-    return texto + "\n\n" + PREGUNTA_TALLER
+    """Lo que recibe el cliente por unas fundas para el taller: la cotización y, en otro mensaje, la pregunta.
+
+    31/12 (Mateo): antes era un solo mensaje, con la pregunta al final.
+    """
+    return [texto, PREGUNTA_TALLER]
+
+
 # Desde el 16/11 (textos de Mateo): si se confundió o no es un vehículo, que lo repita;
 # si es un vehículo que no está en la lista, que pase por el taller.
 CONFUSION = "Creo que tuviste una confusion, repetime tu modelo de vehiculo asi veo si contamos con las medidas"
@@ -145,13 +150,13 @@ def test_contrato_de_la_herramienta():
 
 # --- Envío de la cotización (camino feliz) ----------------------------------
 
-def test_cotiza_y_manda_un_solo_mensaje_por_transferencia():
+def test_cotiza_por_transferencia_y_manda_la_cotizacion_y_su_pregunta():
     r, ctx, lector = correr(pedido([{"producto": "fundas", "modelo": "Clio"}]))
     assert lector.pedidas == [["Fundas a medida"]]
-    [globo] = ctx.sesion.salientes
-    assert globo.tipo == "cotizacion"
-    assert globo.texto == en_el_taller("El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por "
-                                       "transferencia.")
+    globo, pregunta = ctx.sesion.salientes
+    assert globo.tipo == pregunta.tipo == "cotizacion"
+    assert [globo.texto, pregunta.texto] == en_el_taller(
+        "El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia.")
     assert r["estado"] == "cotizado"
     assert r["envio"] == {"estado": "aceptado", "motivo": None, "chatwoot_message_id": globo.chatwoot_message_id,
                           "registro_confirmado": True}
@@ -171,7 +176,7 @@ def test_cotiza_y_manda_un_solo_mensaje_por_transferencia():
     assert fila["estado"] == "aceptado" and fila["chatwoot_message_id"] == globo.chatwoot_message_id
 
 
-@pytest.mark.parametrize("p, modalidad, texto", [
+@pytest.mark.parametrize("p, modalidad, mensajes", [
     (pedido([{"producto": "fundas", "modelo": "Clio"}], metodo="efectivo"), "caba",
      en_el_taller("El juego completo de fundas a medida para Clio (5 plazas) sale $140.000 en efectivo.")),
     (pedido([{"producto": "fundas", "modelo": "Clio"}], metodo="cuotas"), "caba",
@@ -190,12 +195,12 @@ def test_cotiza_y_manda_un_solo_mensaje_por_transferencia():
     (pedido([{"producto": "fundas", "modelo": "Ranger", "configuracion": "dos asientos"}]), "caba",
      en_el_taller("El juego de fundas a medida para Ranger (2 plazas) sale $120.000,50 por transferencia.")),
     (pedido([{"producto": "cubrevolante"}]), "envio",
-     "El cubrevolante sale $22.000 por transferencia."),
+     ["El cubrevolante sale $22.000 por transferencia."]),
     (pedido([{"producto": "fundas", "modelo": "Clio", "cantidad": 2}]), "caba",
      en_el_taller("Los 2 juegos completos de fundas a medida para Clio (5 plazas cada uno) salen $300.000 por "
                   "transferencia en total ($150.000 por juego).")),
     (pedido([{"producto": "cubrevolante", "cantidad": 3}], metodo="cuotas"), "caba",
-     "Los 3 cubrevolantes salen $66.000 en total, en 3 cuotas sin interés ($22.000 por unidad)."),
+     ["Los 3 cubrevolantes salen $66.000 en total, en 3 cuotas sin interés ($22.000 por unidad)."]),
     (pedido([{"producto": "fundas", "modelo": "Clio", "cantidad": 2}, {"producto": "cubrevolante"}], tipo="combo",
             metodo="efectivo"), "caba",
      en_el_taller("Por los 2 juegos completos de fundas a medida (5 plazas cada uno) y el cubrevolante para Clio, el "
@@ -207,11 +212,11 @@ def test_cotiza_y_manda_un_solo_mensaje_por_transferencia():
     (pedido([{"producto": "fundas", "modelo": "Clio"}, {"producto": "fundas", "modelo": "Batimovil"}]), "caba",
      en_el_taller("El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia.")),
 ])
-def test_textos_de_la_cotizacion(p, modalidad, texto):
+def test_textos_de_la_cotizacion(p, modalidad, mensajes):
     r, ctx, _ = correr(p, modalidad=modalidad)
-    assert [g.texto for g in ctx.sesion.salientes] == [texto]
+    assert [g.texto for g in ctx.sesion.salientes] == mensajes
     assert r["envio"]["estado"] == "aceptado"
-    assert CIERRE not in texto
+    assert CIERRE not in "".join(mensajes)
 
 
 # --- Pedido de Mateo del 16/11: juego completo de fundas con envío -----------
@@ -238,8 +243,8 @@ def test_con_envio_el_juego_completo_de_fundas_sale_con_el_texto_de_mateo(metodo
 def test_en_el_taller_el_juego_completo_sigue_con_el_texto_de_siempre():
     # 29/12 (Mateo): y cierra con la pregunta del taller.
     _, ctx, _ = correr(pedido([{"producto": "fundas", "modelo": "Clio"}]), modalidad="caba")
-    assert [g.texto for g in ctx.sesion.salientes] == [
-        en_el_taller("El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia.")]
+    assert [g.texto for g in ctx.sesion.salientes] == en_el_taller(
+        "El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia.")
 
 
 @pytest.mark.parametrize("consultas, tipo, texto", [
@@ -378,7 +383,7 @@ def test_mismo_pedido_en_el_mismo_turno_no_se_repite():
     p = pedido([{"producto": "fundas", "modelo": "Clio"}])
     r1, ctx, _ = correr(p)
     r2 = herramienta.ejecutar(p, ctx, leer_hojas=LectorFalso())
-    assert len(ctx.sesion.salientes) == 1
+    assert len(ctx.sesion.salientes) == 2  # la cotización y su pregunta, una sola vez
     assert r2["envio"] == {"estado": "omitido", "chatwoot_message_id": str(r1["envio"]["chatwoot_message_id"]),
                            "motivo": "solicitud_ya_registrada"}
     assert r2["cotizacion_enviada"] is True and r2["continuacion_obligatoria"] == ""
@@ -393,7 +398,7 @@ def test_otro_pedido_con_la_misma_solicitud_queda_desconocido():
     # Otro turno con el mismo mensaje (un reintento): el pedido distinto no se manda.
     otro_turno = dataclasses.replace(ctx, precios_del_turno=set(), precios_anteriores=[])
     r2 = herramienta.ejecutar(pedido([{"producto": "cubrevolante"}]), otro_turno, leer_hojas=LectorFalso())
-    assert len(ctx.sesion.salientes) == 1
+    assert not any("cubrevolante" in g.texto for g in ctx.sesion.salientes) and len(ctx.sesion.salientes) == 2
     assert r2["envio"]["estado"] == "desconocido"
     assert r2["envio"]["motivo"] == "solicitud_ocupada_o_incompatible"
     assert r2["continuacion_obligatoria"] == ERROR_ENVIO
@@ -405,11 +410,13 @@ def test_otro_pedido_en_el_mismo_turno_es_otra_consulta_y_sale():
     # reintento: la segunda cotización sale. Antes, «No pude confirmar el envío de la cotización…».
     r1, ctx, _ = correr(pedido([{"producto": "fundas", "modelo": "Clio"}]))
     r2 = herramienta.ejecutar(pedido([{"producto": "cubrevolante"}]), ctx, leer_hojas=LectorFalso())
-    assert [g.tipo for g in ctx.sesion.salientes] == ["cotizacion", "cotizacion"]
+    assert [g.texto for g in ctx.sesion.salientes] == [
+        *en_el_taller("El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia."),
+        "El cubrevolante sale $22.000 por transferencia."]
     assert r2["envio"]["estado"] == "aceptado" and r2["continuacion_obligatoria"] == ""
     # La misma, repetida en el turno, no sale otra vez.
     r3 = herramienta.ejecutar(pedido([{"producto": "fundas", "modelo": "Clio"}]), ctx, leer_hojas=LectorFalso())
-    assert len(ctx.sesion.salientes) == 3 or r3["envio"]["estado"] == "omitido"
+    assert len(ctx.sesion.salientes) == 5 or r3["envio"]["estado"] == "omitido"
 
 
 def test_un_turno_nuevo_no_repite_la_misma_cotizacion():
@@ -419,7 +426,7 @@ def test_un_turno_nuevo_no_repite_la_misma_cotizacion():
     r1, ctx, _ = correr(pedido([{"producto": "fundas", "modelo": "Clio"}]))
     ctx2 = contexto(sesion=ctx.sesion)
     r2 = herramienta.ejecutar(pedido([{"producto": "fundas", "modelo": "Clio"}]), ctx2, leer_hojas=LectorFalso())
-    assert len(ctx.sesion.salientes) == 1
+    assert len(ctx.sesion.salientes) == 2  # la cotización y su pregunta, una sola vez
     assert (r2["envio"]["estado"], r2["envio"]["motivo"]) == ("omitido", "cotizacion_ya_enviada")
 
 
@@ -920,8 +927,8 @@ PARTNER_Y_SW4 = [{"producto": "fundas", "modelo": "Partner"}, {"producto": "fund
 def test_si_otro_item_se_cotizo_la_cotizacion_parcial_se_manda_igual():
     r, ctx = campana(PARTNER_Y_SW4)
     # Pedido de Mateo del 24/11: sin «\n\nFundas a medida para SW4: pendiente de confirmación.».
-    assert textos(ctx) == [en_el_taller("El juego completo de fundas a medida para Partner (5 plazas) sale $159.000 "
-                                        "por transferencia.")]
+    assert textos(ctx) == en_el_taller("El juego completo de fundas a medida para Partner (5 plazas) sale $159.000 "
+                                       "por transferencia.")
     assert r["estado"] == "parcial" and r["envio"]["estado"] == "aceptado" and r["cotizacion_enviada"] is True
     assert pasa_a_una_persona(r)
 
@@ -960,7 +967,7 @@ def test_los_demas_textos_le_siguen_llegando_al_cliente(consultas, modalidad, co
 ])
 def test_el_anio_decide_la_generacion(anio, texto):
     r, ctx = campana([{"producto": "fundas", "modelo": "Onix", "anio": anio}])
-    assert textos(ctx) == [en_el_taller(texto)] and r["estado"] == "cotizado"
+    assert textos(ctx) == en_el_taller(texto) and r["estado"] == "cotizado"
 
 
 def test_sin_el_anio_se_pregunta_el_anio_y_no_las_generaciones():
@@ -1035,8 +1042,8 @@ def test_saveiro_a_secas_se_cotiza_como_doble_cabina(consulta, nombre):
     # ofrecían «Saveiro DOBLE CABINA o Saveiro cross»). 8/12: se la nombra como la nombró el cliente.
     r, ctx = campana([consulta])
     assert "requiere_derivacion" not in r
-    assert textos(ctx) == [en_el_taller(f"El juego completo de fundas a medida para {nombre} (5 plazas) sale $155.000 "
-                                        "por transferencia.")]
+    assert textos(ctx) == en_el_taller(f"El juego completo de fundas a medida para {nombre} (5 plazas) sale $155.000 "
+                                       "por transferencia.")
 
 
 @pytest.mark.parametrize("modelo, texto", [
@@ -1047,7 +1054,7 @@ def test_saveiro_a_secas_se_cotiza_como_doble_cabina(consulta, nombre):
 ])
 def test_saveiro_con_la_variante_nombrada_se_cotiza(modelo, texto):
     _, ctx = campana([{"producto": "fundas", "modelo": modelo}])
-    assert textos(ctx) == [en_el_taller(texto)]
+    assert textos(ctx) == en_el_taller(texto)
 
 
 def item_de(hoja, consulta):
@@ -1123,14 +1130,14 @@ def test_si_el_anio_del_cliente_no_es_el_escrito_en_el_modelo_vale_el_del_client
 
 def test_hilux_cabina_simple_es_esa_fila():
     _, ctx = campana([{"producto": "fundas", "modelo": "Hilux cabina simple", "configuracion": "2 plazas"}])
-    assert textos(ctx) == [en_el_taller("El juego de fundas a medida para Hilux Cabina Simple (2 plazas) sale $112.000 "
-                                        "por transferencia.")]
+    assert textos(ctx) == en_el_taller("El juego de fundas a medida para Hilux Cabina Simple (2 plazas) sale $112.000 "
+                                       "por transferencia.")
 
 
 def test_hilux_del_anio_de_la_fila_general_es_esa_fila():
     _, ctx = campana([{"producto": "fundas", "modelo": "Hilux", "anio": 2026}])
-    assert textos(ctx) == [en_el_taller("El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 "
-                                        "por transferencia.")]
+    assert textos(ctx) == en_el_taller("El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 "
+                                       "por transferencia.")
 
 
 def test_hilux_sin_nombrar_la_cabina_es_la_doble_cabina():
@@ -1220,41 +1227,39 @@ def test_el_208_se_cotiza_sin_preguntar_el_anio():
     # 17/12: con cualquier año se cotiza la fila «208» (la planilla no trae años para el 208 ni el
     # 208 GT). Preguntarlo no cambiaba nada; el 1/12 se preguntaba igual. El GT, solo si lo nombra.
     r, ctx = campana(EL_208)
-    assert textos(ctx) == [COTIZACION_208.replace(" 2019", "")] and r["estado"] == "cotizado"
+    assert textos(ctx) == en_el_taller(COTIZACION_208[0].replace(" 2019", "")) and r["estado"] == "cotizado"
     r, ctx = campana([{"producto": "fundas", "modelo": "208", "anio": 2019}])
-    assert textos(ctx) == [COTIZACION_208] and r["items"][0]["modelo"] == "208"
+    assert textos(ctx) == COTIZACION_208 and r["items"][0]["modelo"] == "208"
     _, ctx = campana([{"producto": "fundas", "modelo": "208 GT"}])
     assert "$157.000" in textos(ctx)[0]
 
 
-@pytest.mark.parametrize("respuesta, texto", [
+@pytest.mark.parametrize("respuesta, mensajes", [
     ({"modelo": "Duster", "anio": 2012}, COTIZACION_DUSTER),
     ({"modelo": "Duster", "anio": 2019}, COTIZACION_DUSTER_2019),
     ({"modelo": "DUSTER 2017+"}, COTIZACION_DUSTER_2017),  # el año llegó junto al modelo: no se vuelve a pedir
     ({"modelo": "duster 2017 +"}, COTIZACION_DUSTER_2017),
     ({"modelo": "Duster 2019"}, COTIZACION_DUSTER_2019),
 ])
-def test_duster_pregunta_el_anio_y_con_el_anio_cotiza_la_fila_que_corresponde(respuesta, texto):
+def test_duster_pregunta_el_anio_y_con_el_anio_cotiza_la_fila_que_corresponde(respuesta, mensajes):
     sesion = SesionLocal(conversation_id=7)
     r, _ = campana([{"producto": "fundas", "modelo": "Duster"}], sesion)
     assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas"
     _, ctx = campana([{"producto": "fundas", **respuesta}], sesion)
-    assert textos(ctx) == [texto]
+    assert textos(ctx) == mensajes
 
 
-@pytest.mark.parametrize("primero, despues, texto", [
-    ("Renault Duster", {"modelo": "Renault Duster", "anio": 2019},  # la marca no cambia el nombre
-     COTIZACION_DUSTER_2019.replace("para Duster", "para Renault Duster")),
-    ("Duster", {"modelo": "renault duster", "anio": 2012}, COTIZACION_DUSTER.replace("para Duster", "para Renault Duster")),
-    ("Renault Duster", {"modelo": "Renault DUSTER 2017+"},
-     COTIZACION_DUSTER_2017.replace("para Duster", "para Renault Duster")),
+@pytest.mark.parametrize("primero, despues, cotizacion", [
+    ("Renault Duster", {"modelo": "Renault Duster", "anio": 2019}, COTIZACION_DUSTER_2019),  # la marca no cambia el nombre
+    ("Duster", {"modelo": "renault duster", "anio": 2012}, COTIZACION_DUSTER),
+    ("Renault Duster", {"modelo": "Renault DUSTER 2017+"}, COTIZACION_DUSTER_2017),
 ])
-def test_la_respuesta_del_anio_vale_con_o_sin_la_marca(primero, despues, texto):
+def test_la_respuesta_del_anio_vale_con_o_sin_la_marca(primero, despues, cotizacion):
     sesion = SesionLocal(conversation_id=7)
     r, ctx = campana([{"producto": "fundas", "modelo": primero}], sesion)
     assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas" and textos(ctx) == []
     _, ctx = campana([{"producto": "fundas", **despues}], sesion)
-    assert textos(ctx) == [texto]
+    assert textos(ctx) == en_el_taller(cotizacion[0].replace("para Duster", "para Renault Duster"))
 
 
 def test_en_alfombra_ranger_sin_cabina_es_la_de_doble_cabina():
@@ -1268,7 +1273,7 @@ def test_en_alfombra_ranger_sin_cabina_es_la_de_doble_cabina():
 def test_el_rango_escrito_junto_al_modelo_alcanza_para_cotizar():
     # «Duster 2017+» ya dice el año: es la fila que arranca en 2017 (antes se ofrecían las dos).
     r, ctx = campana([{"producto": "fundas", "modelo": "DUSTER 2017+"}])
-    assert r["estado"] == "cotizado" and textos(ctx) == [COTIZACION_DUSTER_2017]
+    assert r["estado"] == "cotizado" and textos(ctx) == COTIZACION_DUSTER_2017
 
 
 def test_otra_llamada_en_el_mismo_turno_no_es_la_respuesta_del_cliente():
@@ -1298,7 +1303,7 @@ def test_si_despues_de_las_opciones_llega_el_anio_decide_el_anio():
     sesion = SesionLocal(conversation_id=7)
     campana([{"producto": "fundas", "modelo": "Duster"}], sesion)
     _, ctx = campana([{"producto": "fundas", "modelo": "Duster", "anio": 2019}], sesion)
-    assert textos(ctx) == [COTIZACION_DUSTER_2019]
+    assert textos(ctx) == COTIZACION_DUSTER_2019
 
 
 def test_las_opciones_ofrecidas_quedan_en_un_registro_de_la_sesion():
@@ -1438,7 +1443,7 @@ def test_la_misma_cotizacion_no_se_manda_dos_veces_en_la_conversacion():
     sesion = SesionLocal(conversation_id=7)
     r1, _ = campana(PARTNER, sesion)
     r2, ctx2 = campana(PARTNER, sesion)  # otro turno
-    assert textos(ctx2) == [COTIZACION_PARTNER]  # salió una sola vez
+    assert textos(ctx2) == COTIZACION_PARTNER  # salió una sola vez
     assert r2["estado"] == "cotizado" and "requiere_derivacion" not in r2
     assert r2["envio"] == {"estado": "omitido", "motivo": "cotizacion_ya_enviada",
                            "chatwoot_message_id": r1["envio"]["chatwoot_message_id"], "registro_confirmado": True}
@@ -1448,26 +1453,26 @@ def test_la_misma_cotizacion_no_se_manda_dos_veces_en_la_conversacion():
     r3, _ = campana(PARTNER, ctx=ctx2)
     assert r3["envio"]["estado"] == "omitido" and r3["continuacion_obligatoria"] == ""
     r4, _ = campana(PARTNER, sesion)
-    assert r4["envio"]["motivo"] == "cotizacion_ya_enviada" and len(sesion.salientes) == 1
+    assert r4["envio"]["motivo"] == "cotizacion_ya_enviada" and textos(ctx2) == COTIZACION_PARTNER
 
 
 def test_si_la_cotizacion_cambia_se_manda():
     sesion = SesionLocal(conversation_id=7)
     campana(PARTNER, sesion)
     _, ctx = campana(PARTNER, sesion, metodo="efectivo")  # otro medio de pago: otro texto
-    assert textos(ctx) == [COTIZACION_PARTNER, en_el_taller(
-        "El juego completo de fundas a medida para Partner (5 plazas) sale $149.000 en efectivo.")]
+    assert textos(ctx) == COTIZACION_PARTNER + en_el_taller(
+        "El juego completo de fundas a medida para Partner (5 plazas) sale $149.000 en efectivo.")
     # Volver a la primera también se manda: la última aceptada es la de efectivo.
-    r, _ = campana(PARTNER, sesion)
-    assert r["envio"]["estado"] == "aceptado" and len(sesion.salientes) == 3
+    r, ctx = campana(PARTNER, sesion)
+    assert r["envio"]["estado"] == "aceptado" and textos(ctx)[4:] == COTIZACION_PARTNER
 
 
 def test_despues_de_borrar_la_cotizacion_se_vuelve_a_mandar():
     sesion = SesionLocal(conversation_id=7)
     campana(PARTNER, sesion)
     sesion.epoca = sesion.nuevo_message_id()  # el cliente escribió «borrar»
-    r, _ = campana(PARTNER, sesion)
-    assert r["envio"]["estado"] == "aceptado" and len(sesion.salientes) == 2
+    r, ctx = campana(PARTNER, sesion)
+    assert r["envio"]["estado"] == "aceptado" and textos(ctx) == COTIZACION_PARTNER * 2
 
 
 def test_una_cotizacion_que_no_llego_a_salir_se_manda_despues():
@@ -1476,15 +1481,15 @@ def test_una_cotizacion_que_no_llego_a_salir_se_manda_despues():
     assert r["envio"]["estado"] == "control_humano" and sesion.salientes == []
     sesion.etiquetas.clear()
     r, ctx = campana(PARTNER, sesion)
-    assert r["envio"]["estado"] == "aceptado" and textos(ctx) == [COTIZACION_PARTNER]
+    assert r["envio"]["estado"] == "aceptado" and textos(ctx) == COTIZACION_PARTNER
 
 
 def test_con_humano_la_cotizacion_repetida_sigue_siendo_silencio():
     sesion = SesionLocal(conversation_id=7)
     campana(PARTNER, sesion)
     sesion.etiquetas.append("humano")
-    r, _ = campana(PARTNER, sesion)
-    assert r["envio"]["estado"] == "control_humano" and len(sesion.salientes) == 1
+    r, ctx = campana(PARTNER, sesion)
+    assert r["envio"]["estado"] == "control_humano" and textos(ctx) == COTIZACION_PARTNER
 
 
 def test_la_parcial_repetida_no_sale_y_su_aclaracion_pasa_a_una_persona():
@@ -1492,8 +1497,8 @@ def test_la_parcial_repetida_no_sale_y_su_aclaracion_pasa_a_una_persona():
     consultas = PARTNER + PARTNER_3_PLAZAS  # una se cotiza; la otra pregunta «5 plazas o 2 plazas»
     r, _ = campana(consultas, sesion)
     assert r["estado"] == "parcial" and r["continuacion_obligatoria"] == OPCIONES_PARTNER
-    r, _ = campana(consultas, sesion)
-    assert len(sesion.salientes) == 1 and r["envio"]["motivo"] == "cotizacion_ya_enviada"
+    r, ctx = campana(consultas, sesion)
+    assert textos(ctx) == COTIZACION_PARTNER and r["envio"]["motivo"] == "cotizacion_ya_enviada"
     assert pasa_a_una_persona(r)
 
 
@@ -1520,7 +1525,7 @@ def test_si_la_memoria_no_se_puede_leer_la_herramienta_contesta_igual():
     r, _ = campana(UNA_DUSTER, sesion)
     assert r["continuacion_obligatoria"] == ANIO_DE_TU_VEHICULO + " Pregunto para confirmar que contemos con las medidas para las fundas"
     r, ctx = campana(PARTNER, sesion)
-    assert r["envio"]["estado"] == "aceptado" and textos(ctx) == [COTIZACION_PARTNER]
+    assert r["envio"]["estado"] == "aceptado" and textos(ctx) == COTIZACION_PARTNER
 
 
 def test_el_medio_de_pago_sin_confirmar_repetido_sigue_pidiendo_la_derivacion():
@@ -1542,20 +1547,20 @@ def test_la_cotizacion_omitida_por_repetida_se_puede_volver_a_mandar():
     sesion = SesionLocal(conversation_id=7)
     campana(PARTNER, sesion)
     r2, ctx2 = campana(PARTNER, sesion)  # otro turno: se omite por repetida
-    assert r2["envio"]["motivo"] == "cotizacion_ya_enviada" and len(sesion.salientes) == 1
+    assert r2["envio"]["motivo"] == "cotizacion_ya_enviada" and textos(ctx2) == COTIZACION_PARTNER
 
     assert herramienta.reenviar_repetida(ctx2) is True
 
-    assert textos(ctx2) == [COTIZACION_PARTNER, COTIZACION_PARTNER]
-    assert sesion.salientes[-1].tipo == "cotizacion"
+    assert textos(ctx2) == COTIZACION_PARTNER * 2  # la cotización y su pregunta, las dos otra vez
+    assert {g.tipo for g in sesion.salientes} == {"cotizacion"}
     fila = sesion.registro("precios")[ctx2.solicitud_id("precios-v1")]
     assert fila["estado"] == "aceptado"
-    assert fila["chatwoot_message_id"] == sesion.salientes[-1].chatwoot_message_id
+    assert fila["chatwoot_message_id"] == sesion.salientes[2].chatwoot_message_id
     # Una sola vez por turno.
-    assert herramienta.reenviar_repetida(ctx2) is False and len(sesion.salientes) == 2
+    assert herramienta.reenviar_repetida(ctx2) is False and len(sesion.salientes) == 4
     # Y en el turno siguiente sigue sin repetirse sola.
     r3, _ = campana(PARTNER, sesion)
-    assert r3["envio"]["motivo"] == "cotizacion_ya_enviada" and len(sesion.salientes) == 2
+    assert r3["envio"]["motivo"] == "cotizacion_ya_enviada" and len(sesion.salientes) == 4
 
 
 def test_sin_una_cotizacion_omitida_por_repetida_no_se_reenvia_nada():
@@ -1563,7 +1568,7 @@ def test_sin_una_cotizacion_omitida_por_repetida_no_se_reenvia_nada():
     _, ctx = campana(PARTNER, sesion)  # salió normalmente
     assert herramienta.reenviar_repetida(ctx) is False
     assert herramienta.reenviar_repetida(contexto(sesion)) is False  # un turno sin buscar_precio
-    assert len(sesion.salientes) == 1
+    assert textos(ctx) == COTIZACION_PARTNER
 
 
 def test_con_humano_la_cotizacion_repetida_no_se_reenvia():
@@ -1571,7 +1576,7 @@ def test_con_humano_la_cotizacion_repetida_no_se_reenvia():
     campana(PARTNER, sesion)
     _, ctx2 = campana(PARTNER, sesion)
     sesion.etiquetas.append("humano")
-    assert herramienta.reenviar_repetida(ctx2) is False and len(sesion.salientes) == 1
+    assert herramienta.reenviar_repetida(ctx2) is False and textos(ctx2) == COTIZACION_PARTNER
 
 
 # --- Re-prueba del 20/11: la variante que ya se cotizó se reconoce por su nombre ---------------
@@ -1881,6 +1886,10 @@ def globos(ctx):
     return [(g.tipo, g.texto) for g in ctx.sesion.salientes]
 
 
+def como_cotizacion(mensajes):
+    return [("cotizacion", texto) for texto in mensajes]
+
+
 def sin_importes(r):
     """Lo que ve el modelo no trae importes (se saca la fecha de la consulta, que tiene números)."""
     visto = str({**r, "consultado_en": None})
@@ -1936,9 +1945,10 @@ def test_si_nada_se_pudo_cotizar_no_hay_mensaje_de_cotizacion():
 
 def test_el_mensaje_de_la_cotizacion_es_la_union_de_sus_mensajes():
     res = motor_conv14([{"producto": "fundas", "modelo": "Renegade"}], "caba")
-    assert res["mensajes_cotizacion"] == [en_el_taller("El juego completo de fundas a medida para Renegade (5 plazas) "
-                                                       "sale $199.000 por transferencia.")]
-    assert res["mensaje_cotizacion"] == res["mensajes_cotizacion"][0]
+    assert res["mensajes_cotizacion"] == en_el_taller("El juego completo de fundas a medida para Renegade (5 plazas) "
+                                                      "sale $199.000 por transferencia.")
+    # 31/12: entero (con su pregunta) sigue siendo el que se compara para no repetir una cotización.
+    assert res["mensaje_cotizacion"] == "\n\n".join(res["mensajes_cotizacion"])
 
 
 # --- Fundas a medida con envío para varios vehículos (texto de Mateo) -------------------------
@@ -2015,7 +2025,7 @@ def test_una_cotizacion_guardada_antes_del_cambio_se_reenvia_como_un_solo_mensaj
     for fila in sesion.registro("precios").values():
         fila["resultado"].pop("mensajes_cotizacion")
     assert herramienta.reenviar_repetida(ctx2) is True
-    assert textos(ctx2) == [COTIZACION_PARTNER, COTIZACION_PARTNER]
+    assert textos(ctx2) == [*COTIZACION_PARTNER, "\n\n".join(COTIZACION_PARTNER)]
 
 
 def test_si_un_mensaje_de_la_cotizacion_no_sale_el_envio_queda_desconocido():
@@ -2088,9 +2098,9 @@ def test_una_cotizacion_de_varios_mensajes_tampoco_se_repite_sola_y_si_cambia_se
 
 def test_dos_vehiculos_en_el_taller_el_segundo_va_corto_en_el_mismo_mensaje():
     r, ctx = conv14(HILUX_Y_RENEGADE, modalidad="caba")
-    assert globos(ctx) == [("cotizacion", en_el_taller(
+    assert globos(ctx) == como_cotizacion(en_el_taller(
         "El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 por transferencia.\n\nPara tu "
-        "Renegade sale $199.000."))]
+        "Renegade sale $199.000."))
     assert r["estado"] == "cotizado" and r["continuacion_obligatoria"] == "" and sin_importes(r)
 
 
@@ -2105,7 +2115,7 @@ def test_tipo_tapizado_para_dos_vehiculos_el_segundo_va_corto(modalidad):
                     modalidad=modalidad)
     cotizacion = TAPIZADO_HILUX_2017 + "\n\nPara tu Renegade 2013 sale $312.000."
     # 29/12: en el taller cierra con la pregunta del taller; con envío, no.
-    assert globos(ctx) == [("cotizacion", en_el_taller(cotizacion) if modalidad == "caba" else cotizacion)]
+    assert globos(ctx) == como_cotizacion(en_el_taller(cotizacion) if modalidad == "caba" else [cotizacion])
 
 
 @pytest.mark.parametrize("metodo, primero", [
@@ -2115,8 +2125,8 @@ def test_tipo_tapizado_para_dos_vehiculos_el_segundo_va_corto(modalidad):
 ])
 def test_el_segundo_vehiculo_va_corto_con_cualquier_medio_de_pago(metodo, primero):
     _, ctx = conv14(HILUX_Y_RENEGADE, modalidad="caba", metodo=metodo)
-    assert textos(ctx) == [en_el_taller(
-        primero + "\n\nPara tu Renegade sale " + ("$190.000" if metodo == "efectivo" else "$199.000") + ".")]
+    assert textos(ctx) == en_el_taller(
+        primero + "\n\nPara tu Renegade sale " + ("$190.000" if metodo == "efectivo" else "$199.000") + ".")
 
 
 def test_con_envio_dos_butacas_para_dos_vehiculos_no_llevan_el_texto_fijo():
@@ -2128,39 +2138,39 @@ def test_con_envio_dos_butacas_para_dos_vehiculos_no_llevan_el_texto_fijo():
 
 def test_con_otra_cobertura_cada_vehiculo_lleva_su_oracion_completa():
     _, ctx = conv14([HILUX_Y_RENEGADE[0], {**HILUX_Y_RENEGADE[1], "configuracion": "2 plazas"}], modalidad="caba")
-    assert textos(ctx) == [en_el_taller(
+    assert textos(ctx) == en_el_taller(
         "El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 por transferencia.\n\nEl juego "
-        "de fundas a medida para Renegade (2 plazas) sale $99.000 por transferencia.")]
+        "de fundas a medida para Renegade (2 plazas) sale $99.000 por transferencia.")
 
 
 def test_con_mas_de_un_juego_cada_vehiculo_lleva_su_oracion_completa():
     _, ctx = conv14([{**c, "cantidad": 2} for c in HILUX_Y_RENEGADE], modalidad="caba")
-    assert textos(ctx) == [en_el_taller(
+    assert textos(ctx) == en_el_taller(
         "Los 2 juegos completos de fundas a medida para Hilux 2026 (5 plazas cada uno) salen $422.000 por "
         "transferencia en total ($211.000 por juego).\n\nLos 2 juegos completos de fundas a medida para Renegade (5 "
-        "plazas cada uno) salen $398.000 por transferencia en total ($199.000 por juego).")]
+        "plazas cada uno) salen $398.000 por transferencia en total ($199.000 por juego).")
 
 
 def test_con_dos_productos_y_dos_vehiculos_cada_producto_junta_sus_vehiculos():
     _, ctx = conv14([HILUX_Y_RENEGADE[0], {"producto": "alfombra", "modelo": "Renegade", "anio": 2020},
                      HILUX_Y_RENEGADE[1], {"producto": "alfombra", "modelo": "Hilux", "anio": 2020}], modalidad="caba")
-    assert textos(ctx) == [en_el_taller(
+    assert textos(ctx) == en_el_taller(
         "El juego completo de fundas a medida para Hilux 2026 (5 plazas) sale $211.000 por transferencia.\n\nPara tu "
         "Renegade sale $199.000.\n\nLa alfombra termoformada para Renegade 2020 sale $34.000 por transferencia.\n\n"
-        "Para tu Hilux 2020 sale $35.000.")]
+        "Para tu Hilux 2020 sale $35.000.")
 
 
 def test_dos_variantes_del_mismo_vehiculo_se_nombran_por_la_fila():
     _, ctx = conv14([TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": "Hilux", "anio": 2013}], modalidad="caba")
-    assert textos(ctx) == [en_el_taller(TAPIZADO_HILUX_2017 + "\n\nPara tu Hilux 2013 sale $311.000.")]
+    assert textos(ctx) == en_el_taller(TAPIZADO_HILUX_2017 + "\n\nPara tu Hilux 2013 sale $311.000.")
 
 
 def test_la_comparacion_de_las_dos_fundas_de_un_vehiculo_sigue_en_un_parrafo():
     _, ctx, _ = correr(pedido([{"producto": "fundas", "modelo": "Clio"}, {"producto": "tipo tapizado", "modelo": "Clio"}],
                               tipo="comparacion"), modalidad="caba")
-    assert textos(ctx) == [en_el_taller(
+    assert textos(ctx) == en_el_taller(
         "El juego completo de fundas a medida para Clio (5 plazas) sale $150.000 por transferencia. El juego completo "
-        "de fundas tipo tapizado para Clio (5 plazas) sale $130.000 por transferencia.")]
+        "de fundas tipo tapizado para Clio (5 plazas) sale $130.000 por transferencia.")
 
 
 # --- El texto fijo de envío no se pierde por pedir además otro producto -----------------------
@@ -2236,7 +2246,7 @@ def test_tipo_tapizado_para_dos_vehiculos_cotiza_uno_y_pregunta_el_anio_del_otro
     # Renegade: pendiente de confirmación.» y después «De qué año es tu vehículo?», sin decir cuál.
     sesion = SesionLocal(conversation_id=7)
     r, ctx = conv14([TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": "Renegade"}], sesion, modalidad="caba")
-    assert globos(ctx) == [("cotizacion", en_el_taller(TAPIZADO_HILUX_2017))]
+    assert globos(ctx) == como_cotizacion(en_el_taller(TAPIZADO_HILUX_2017))
     assert r["estado"] == "parcial" and "requiere_derivacion" not in r
     assert r["continuacion_obligatoria"] == "De qué año es tu Renegade? Pregunto para confirmar que contemos con las medidas para las fundas tipo tapizado"
     # La variante que se le preguntó queda anotada como ofrecida, igual que con la pregunta de siempre.
@@ -2276,7 +2286,7 @@ def test_la_pregunta_por_el_anio_tampoco_se_repite_dos_turnos_seguidos():
     consultas = [TAPIZADO_HILUX, {"producto": "tipo tapizado", "modelo": "Renegade"}]
     conv14(consultas, sesion, modalidad="caba")
     r, _ = conv14(consultas, sesion, modalidad="caba")
-    assert pasa_a_una_persona(r) and len(sesion.salientes) == 1
+    assert pasa_a_una_persona(r) and [g.texto for g in sesion.salientes] == en_el_taller(TAPIZADO_HILUX_2017)
 
 
 def test_si_varios_necesitan_una_aclaracion_se_pregunta_de_a_una():
@@ -2296,17 +2306,17 @@ def test_una_fila_sin_importes_no_pregunta_el_anio():
     assert (r["estado"], r["items"][0]["estado"]) == ("no_disponible", "no_encontrado")
 
 
-@pytest.mark.parametrize("modalidad, cotizacion", [
+@pytest.mark.parametrize("modalidad, mensajes", [
     ("caba", en_el_taller(
         "El juego completo de fundas a medida para Partner (5 plazas) sale $159.000 por transferencia.")),
-    ("envio", "El juego completo de fundas en cuero automotor y a medida tiene un valor de $159.000 para tu Partner en "
-              "el diseño y "
-              "color que elijas.\n\n" + ABONOS_ENVIO),
+    ("envio", ["El juego completo de fundas en cuero automotor y a medida tiene un valor de $159.000 para tu Partner en "
+               "el diseño y "
+               "color que elijas.\n\n" + ABONOS_ENVIO]),
 ])
-def test_comparar_las_dos_fundas_cuando_tipo_tapizado_no_tiene_importes(modalidad, cotizacion):
+def test_comparar_las_dos_fundas_cuando_tipo_tapizado_no_tiene_importes(modalidad, mensajes):
     r, ctx = conv14([{"producto": "fundas", "modelo": "Partner"}, {"producto": "tipo tapizado", "modelo": "Partner"}],
                     modalidad=modalidad, tipo="comparacion")
-    assert globos(ctx) == [("cotizacion", cotizacion)]  # las fundas a medida se cotizan
+    assert globos(ctx) == como_cotizacion(mensajes)  # las fundas a medida se cotizan
     # Por el tipo tapizado se lo invita al taller (con envío, el turno lo cambia por el pase: ver
     # test_f7_recorrido_de_fundas.py).
     assert r["estado"] == "parcial" and invita_al_taller(r)
@@ -2455,8 +2465,8 @@ def test_por_la_herramienta_pregunta_el_anio_y_despues_cotiza():
     r = herramienta.ejecutar(pedido([{"producto": "fundas", "modelo": "Tracker", "anio": 2017}]), contexto(sesion),
                              leer_hojas=leer)
     assert r["estado"] == "cotizado"
-    assert [g.texto for g in sesion.salientes] == [
-        en_el_taller("El juego completo de fundas a medida para Tracker 2017 (5 plazas) sale $425.000 por transferencia.")]
+    assert [g.texto for g in sesion.salientes] == en_el_taller(
+        "El juego completo de fundas a medida para Tracker 2017 (5 plazas) sale $425.000 por transferencia.")
 
 
 # -- Las filas de la conversación 14 ---------------------------------------------------------

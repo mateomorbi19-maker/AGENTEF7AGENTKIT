@@ -338,7 +338,7 @@ def test_si_ya_dijo_la_modalidad_las_opciones_salen_sin_preguntarla():
 def test_elige_la_primera_y_recibe_la_cotizacion_de_fundas_a_medida_sin_otro_video():
     a, m, _ = hasta_las_opciones(GOL, "en el taller", "hola, fundas para gol trend")
     r = decir(a, m, "la primera")
-    assert cotizaciones(r) == [FUNDAS_GOL_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert cotizaciones(r) == [FUNDAS_GOL_TALLER, PREGUNTA_TALLER]
     assert piezas(r) == [] and textos(r) == []
 
 
@@ -346,7 +346,7 @@ def test_elige_la_primera_y_recibe_la_cotizacion_de_fundas_a_medida_sin_otro_vid
 def test_elige_la_segunda_y_recibe_la_cotizacion_de_tipo_tapizado_sin_otro_video(elige):
     a, m, _ = hasta_las_opciones(GOL, "en el taller", "hola, fundas para gol trend")
     r = decir(a, m, elige)
-    assert cotizaciones(r) == [TAPIZADO_GOL_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert cotizaciones(r) == [TAPIZADO_GOL_TALLER, PREGUNTA_TALLER]
     assert piezas(r) == [] and textos(r) == []
 
 
@@ -354,7 +354,7 @@ def test_elige_la_segunda_y_recibe_la_cotizacion_de_tipo_tapizado_sin_otro_video
 def test_si_pide_el_precio_de_las_dos_recibe_las_dos_cotizaciones(pide):
     a, m, _ = hasta_las_opciones(GOL, "en el taller", "hola, fundas para gol trend")
     r = decir(a, m, pide)
-    assert cotizaciones(r) == [FUNDAS_GOL_TALLER + " " + TAPIZADO_GOL_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert cotizaciones(r) == [FUNDAS_GOL_TALLER + " " + TAPIZADO_GOL_TALLER, PREGUNTA_TALLER]
     assert piezas(r) == []
 
 
@@ -366,7 +366,7 @@ def test_en_el_taller_elige_tipo_tapizado_sin_medidas_y_se_lo_invita_a_tomarlas(
     # …y si entonces prefiere las otras, se las cotiza.
     r = decir(a, m, "bueno, entonces la primera")
     assert cotizaciones(r) == ["El juego completo de fundas a medida para Polo (5 plazas) sale $363.000 por "
-                               "transferencia.\n\n" + PREGUNTA_TALLER]
+                               "transferencia.", PREGUNTA_TALLER]
 
 
 def test_con_envio_la_cotizacion_de_la_elegida_no_invita_al_taller():
@@ -383,7 +383,7 @@ def test_si_elige_y_ademas_pregunta_algo_contesta_el_modelo_y_cotiza_lo_elegido(
     plazo = "La confección aproximada es de 7 días hábiles desde la seña"
     r = decir(a, m, "la segunda, cuanto tardan en hacerlas?",
               precio({"producto": "tipo tapizado", "modelo": "Gol Trend"}), AIMessage(plazo))
-    assert cotizaciones(r) == [TAPIZADO_GOL_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert cotizaciones(r) == [TAPIZADO_GOL_TALLER, PREGUNTA_TALLER]
     assert textos(r) == [plazo] and piezas(r) == []
 
 
@@ -391,7 +391,7 @@ def test_las_opciones_se_muestran_una_sola_vez():
     a, m, _ = hasta_las_opciones(GOL, "en el taller", "hola, fundas para gol trend")
     # No eligió y el modelo vuelve a pedir el precio de las fundas: ya no hay otro paso, cotiza.
     r = decir(a, m, "dale, las fundas", precio(GOL), AIMessage(""))
-    assert cotizaciones(r) == [FUNDAS_GOL_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert cotizaciones(r) == [FUNDAS_GOL_TALLER, PREGUNTA_TALLER]
     assert piezas(r) == [] and textos(r) == []
 
 
@@ -402,8 +402,8 @@ def test_con_otro_producto_en_el_pedido_se_cotiza_todo_cuando_elige():
     r = decir(a, m, "en el taller", precio(GOL, alfombra), AIMessage(""))
     assert textos(r) == [*DOS_OPCIONES, CUAL_DE_LAS_DOS] and cotizaciones(r) == []
     r = decir(a, m, "la primera")
-    (cotizacion,) = cotizaciones(r)
-    assert "$363.000" in cotizacion and "$406.040" in cotizacion and cotizacion.endswith(PREGUNTA_TALLER)
+    cotizacion, pregunta = cotizaciones(r)
+    assert "$363.000" in cotizacion and "$406.040" in cotizacion and pregunta == PREGUNTA_TALLER
 
 
 # --- 4 y 6. Solo fundas a medida -------------------------------------------------------------------
@@ -611,7 +611,7 @@ def test_si_ya_eligio_entre_las_dos_con_el_video_comparativo_no_se_le_muestran_d
     assert piezas(r) == [VIDEO_COMPARATIVO] and textos(r) == [CUAL_DE_LAS_DOS]
     decir(a, m, "la primera, para un gol trend", precio(GOL), AIMessage(PREGUNTA_MODALIDAD))
     r = decir(a, m, "en el taller", precio(GOL), AIMessage(""))
-    assert cotizaciones(r) == [FUNDAS_GOL_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert cotizaciones(r) == [FUNDAS_GOL_TALLER, PREGUNTA_TALLER]
     assert piezas(r) == [] and textos(r) == []
 
 
@@ -631,7 +631,7 @@ def test_si_las_fundas_ya_estaban_cotizadas_un_precio_nuevo_no_pasa_por_las_opci
     herramienta.ejecutar({"consultas": [GOL], "tipo_solicitud": "consulta"}, ctx, leer_hojas=lector)
     a.memoria = [("human", "fundas para gol trend con envio"), ("ai", "")]
     r = decir(a, m, "y si voy al taller?", precio(GOL), AIMessage(""))
-    assert cotizaciones(r) == [FUNDAS_GOL_TALLER + "\n\n" + PREGUNTA_TALLER]
+    assert cotizaciones(r) == [FUNDAS_GOL_TALLER, PREGUNTA_TALLER]
 
 
 # --- Tipo tapizado pedido de entrada, con envío y sin medidas ------------------------------------
@@ -704,8 +704,9 @@ def cotizar(consultas, modalidad, tipo="consulta", metodo="transferencia", sesio
     ([GOL, HILUX], "consulta"),
 ])
 def test_para_el_taller_la_cotizacion_de_fundas_cierra_con_la_pregunta(consultas, tipo):
+    # 31/12 (Mateo): en un mensaje aparte. Antes iba al final de la cotización.
     globos, _ = cotizar(consultas, "caba", tipo)
-    assert globos and globos[-1].endswith("\n\n" + PREGUNTA_TALLER)
+    assert len(globos) == 2 and globos[-1] == PREGUNTA_TALLER
     assert "".join(globos).count(PREGUNTA_TALLER) == 1
 
 
@@ -723,7 +724,7 @@ def test_las_demas_cotizaciones_siguen_sin_pregunta_de_cierre(consultas, modalid
 def test_en_diciembre_las_delanteras_para_el_taller_tambien_cierran_con_la_pregunta(monkeypatch):
     monkeypatch.setattr(promo, "ahora", lambda: EN_DICIEMBRE)
     globos, _ = cotizar([{**GOL, "configuracion": "2 plazas"}], "caba")
-    assert globos[-1].endswith("\n\n" + PREGUNTA_TALLER)
+    assert len(globos) == 2 and "$336.622" in globos[0] and globos[1] == PREGUNTA_TALLER
 
 
 @pytest.mark.parametrize("dice, salen", [

@@ -21,9 +21,9 @@ from agente.f7 import catalogo, textos as fijos
 from agente.f7.multimedia.descripcion import DESCRIPCION_ENVIAR_MULTIMEDIA, DESCRIPCION_SOLICITUDES
 from agente.f7.prompt import catalogo_del_guion, leer_bloques, mensaje_del_catalogo
 from test_f7_recorrido_de_fundas import (
-    ALGUNA_TE_GUSTO, CATALOGO, GOL, MODALIDAD_EN_GLOBOS, NECESITARIA, PASE, POLO, PREGUNTA_MODALIDAD,
-    PREGUNTA_TALLER, agente, cotizaciones, decir, hasta_la_pregunta_de_modalidad, hasta_las_opciones, piezas,
-    precio, textos, video)
+    ALGUNA_TE_GUSTO, CATALOGO, FUNDAS_GOL_TALLER, GOL, MODALIDAD_EN_GLOBOS, NECESITARIA, PASE, POLO,
+    PREGUNTA_MODALIDAD, PREGUNTA_TALLER, agente, cotizaciones, decir, hasta_la_pregunta_de_modalidad,
+    hasta_las_opciones, piezas, precio, textos, video)
 from test_f7_turno import _sistema
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -194,8 +194,8 @@ def test_modelos_y_precio_sin_elegir_envio_o_taller():
 def test_elige_una_de_las_dos_y_pregunta_por_los_colores():
     a, m, _ = hasta_las_opciones(GOL, "en el taller", "hola, fundas para gol trend")
     r = decir(a, m, "la primera, que colores hay?")
-    assert [g.tipo for g in r.globos] == ["texto", "cotizacion"] and textos(r) == [MENSAJE]
-    assert cotizaciones(r)[0].endswith(PREGUNTA_TALLER)
+    assert [g.tipo for g in r.globos] == ["texto", "cotizacion", "cotizacion"] and textos(r) == [MENSAJE]
+    assert cotizaciones(r) == [FUNDAS_GOL_TALLER, PREGUNTA_TALLER]
 
 
 def test_quiere_encargarlo_y_pregunta_por_los_colores():
